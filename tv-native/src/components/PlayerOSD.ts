@@ -4,6 +4,7 @@
  */
 
 import { SpatialNav } from '../core/SpatialNav';
+import { Platform } from '../core/Platform';
 import { icone } from './Icones';
 import { marcarFechamentoDePainel } from './Escolha';
 
@@ -285,6 +286,10 @@ export class PlayerOSD {
   }
 
   updateProgress(currentSec: number, durationSec: number) {
+    if (Platform.altoDesempenhoTizen && !this.isVisible()) {
+      this.progressoPendente = [currentSec, durationSec];
+      return;
+    }
     this.currentTimeEl.textContent = this.formatTime(currentSec);
     this.bolhaEl.textContent = this.currentTimeEl.textContent;
     this.durationEl.textContent = this.formatTime(durationSec);
@@ -306,8 +311,14 @@ export class PlayerOSD {
     return `${String(remainM).padStart(2, '0')}:${String(remainS).padStart(2, '0')}`;
   }
 
+  private progressoPendente?: [number, number];
+
   show() {
     this.element.classList.remove('hidden');
+    if (this.progressoPendente) {
+      this.updateProgress(...this.progressoPendente);
+      this.progressoPendente = undefined;
+    }
     clearTimeout(this.hideTimer);
     if (this.menuAberto()) return;
     this.hideTimer = setTimeout(() => {
@@ -316,6 +327,7 @@ export class PlayerOSD {
   }
 
   hide() {
+    if (Platform.isTizen) clearTimeout(this.hideTimer);
     if (this.menuAberto()) { this.menuEl.classList.add('hidden'); SpatialNav.setTrap(null); }
     this.element.classList.add('hidden');
     this.abrirSaltos(null);

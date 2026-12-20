@@ -7,6 +7,7 @@
  * fica guardado por novelinha.
  */
 import { State } from '../core/State';
+import { Platform } from '../core/Platform';
 import { Api, Novelinha } from '../core/Api';
 
 const CHAVE = 'saimo_novelinhas_parada';
@@ -52,6 +53,18 @@ export class NovelinhaScreen {
     this.video = document.createElement('video');
     this.video.style.cssText = 'height:100%;width:100%;object-fit:contain;background:#000;';
     this.video.autoplay = true;
+    if (Platform.isTizen) {
+      let retomar = false;
+      State.on('app-oculto', () => {
+        if (!this.n || this.video.paused) return;
+        retomar = true;
+        this.video.pause();
+      });
+      State.on('app-visivel', () => {
+        if (retomar && this.n) this.video.play().catch(() => {});
+        retomar = false;
+      });
+    }
     this.video.setAttribute('playsinline', '');
     this.video.addEventListener('ended', () => this.ir(this.ep + 1, true));
     this.video.addEventListener('timeupdate', () => {
@@ -93,6 +106,10 @@ export class NovelinhaScreen {
   }
 
   leave() {
+    if (Platform.isTizen) {
+      clearTimeout(this.esconder);
+      this.n = null;
+    }
     window.removeEventListener('keydown', this.tecla, true);
     this.video.pause();
     this.video.removeAttribute('src');

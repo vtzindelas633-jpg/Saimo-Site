@@ -17,6 +17,16 @@ const PLAYLIST_FATAL = new Set<string>([
   Hls.ErrorDetails.LEVEL_EMPTY_ERROR,
 ]);
 
+// Apenas o TizenAVPlayer cria uma instância isolada a cada abertura.
+interface SessaoTizen {
+  inicio: number;
+  velocidade: number;
+  pausado: boolean;
+  reserva: number;
+  aoUsarVideo: () => void;
+  aoFalhar: (erro: string, transitorio: boolean) => void;
+}
+
 export class HlsPlayer implements TVPlayerInstance {
   private video: HTMLVideoElement;
   private hls: Hls | null = null;
@@ -27,22 +37,30 @@ export class HlsPlayer implements TVPlayerInstance {
   /** "Continuar de onde parou": o pedido chega antes de o vídeo ter metadados e seria perdido. */
   private pendingSeek: number | null = null;
 
-  constructor(videoElement: HTMLVideoElement, events: PlayerEvents) {
+  private manifestoPronto = false;
+  private removerOuvintes: (() => void)[] = [];
+  constructor(videoElement: HTMLVideoElement, events: PlayerEvents, private tizen?: SessaoTizen) {
     this.video = videoElement;
     this.events = events;
     this.setupListeners();
   }
 
   private setupListeners() {
-    this.video.addEventListener('timeupdate', () => {
+    const ouvir = (nome: string, callback: () => void) => {
+      this.video.addEventListener(nome, callback);
+      if (this.tizen) this.removerOuvintes.push(() => this.video.removeEventListener(nome, callback));
+    };
+    ouvir('timeupdate', () => {
+      if (this.tizen && (this.pendingSeek !== null || this.video.seeking || !this.video.readyState)) return;
       this.events.onTimeUpdate?.(this.video.currentTime, this.video.duration || 0);
     });
 
-    this.video.addEventListener('waiting', () => {
+    ouvir('waiting', () => {
       this.events.onBuffering?.(true);
     });
 
-    this.video.addEventListener('playing', () => {
+    ouvir('playing', () => {
+      if (this.tizen && this.video.paused) return;
       this.events.onBuffering?.(false);
       // O hls.js pode recolocar o vídeo no início ao começar a carregar: confere uma vez.
       if (this.pendingSeek !== null) {
@@ -52,27 +70,39 @@ export class HlsPlayer implements TVPlayerInstance {
       }
     });
 
-    this.video.addEventListener('loadedmetadata', () => {
+    ouvir('loadedmetadata', () => {
       if (this.pendingSeek !== null) this.video.currentTime = Math.min(this.pendingSeek, this.video.duration || this.pendingSeek);
     });
 
-    this.video.addEventListener('ended', () => {
-      this.events.onEnded?.();
+    ouvir('ended', () => {
+      if (!this.tizen || this.video.ended) this.events.onEnded?.();
     });
 
-    this.video.addEventListener('error', () => {
+    ouvir('error', () => {
       // Com o hls.js no comando, ele mesmo se recupera dos erros de mídia e
       // avisa os fatais pelo evento dele. Repassar este derrubava a fonte que
       // estava tocando (a troca de fonte sem motivo).
-      if (this.hls || !this.currentSource) return;
-      this.events.onError?.('Erro no elemento de vídeo');
+      if (this.hls || !this.currentSource || (this.tizen && !this.video.error)) return;
+      if (this.tizen) {
+        const rede = this.video.error?.code === 2;
+        this.tizen.aoFalhar(rede ? 'Erro de rede HTML5' : 'Erro de mídia HTML5', rede);
+      } else this.events.onError?.('Erro no elemento de vídeo');
     });
   }
 
   private playDirect(source: PlaybackSource, gen: number): Promise<void> {
+    if (this.tizen && this.hls && !source.isLive && this.pendingSeek === null) {
+      this.pendingSeek = this.video.currentTime || null;
+    }
     this.destroyHls();
+    this.tizen?.aoUsarVideo();
     this.video.src = source.url;
-    this.video.load();
+    // Atribuir src já inicia a carga. load() aqui pode repetir a requisição.
+    if (!this.tizen) this.video.load();
+    else {
+      this.video.playbackRate = this.tizen.velocidade;
+      if (this.tizen.pausado) return Promise.resolve();
+    }
     return this.video.play().catch((e: Error) => {
       if (gen !== this.playGen) return;
       if (e?.name === 'AbortError') return;
@@ -81,10 +111,10 @@ export class HlsPlayer implements TVPlayerInstance {
   }
 
   async play(source: PlaybackSource): Promise<void> {
-    this.stop();
+    if (!this.tizen || this.currentSource) this.stop();
     const gen = ++this.playGen;
     this.currentSource = source;
-    this.pendingSeek = null;
+    this.pendingSeek = this.tizen?.inicio || null;
     this.triedDirectFallback = false;
 
     if (!ehMidiaProgressiva(source.url) && Hls.isSupported()) {
@@ -96,16 +126,29 @@ export class HlsPlayer implements TVPlayerInstance {
         maxBufferSize: 30 * 1000 * 1000,
         maxBufferLength: 20,
         xhrSetup: configurarXhrHeaders(source.headers),
+        // Limita também o teto temporal, que por padrão cresce em streams de bitrate baixo.
+        ...(this.tizen && !source.isLive ? {
+          startPosition: this.tizen.inicio || -1,
+          maxBufferLength: this.tizen.reserva,
+          maxMaxBufferLength: this.tizen.reserva + 8,
+          backBufferLength: 10,
+        } : {}),
       });
       this.hls = hls;
 
-      hls.loadSource(source.url);
-      hls.attachMedia(this.video);
+      if (!this.tizen) {
+        hls.loadSource(source.url);
+        hls.attachMedia(this.video);
+      }
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
-        if (gen !== this.playGen) return;
-        this.video.play().catch((e: Error) => {
-          if (gen !== this.playGen || e?.name === 'AbortError') return;
+        if (gen !== this.playGen || (this.tizen && hls !== this.hls)) return;
+        if (this.tizen) {
+          this.manifestoPronto = true;
+          this.video.playbackRate = this.tizen.velocidade;
+        }
+        if (!this.tizen?.pausado) this.video.play().catch((e: Error) => {
+          if (gen !== this.playGen || e?.name === 'AbortError' || (this.tizen && hls !== this.hls)) return;
           this.events.onError?.(e?.message || 'Falha ao reproduzir HLS');
         });
         const audioTracks: AudioTrack[] = (data.audioTracks || []).map((t, idx) => ({
@@ -122,13 +165,23 @@ export class HlsPlayer implements TVPlayerInstance {
       });
 
       hls.on(Hls.Events.ERROR, (_, errData) => {
-        if (gen !== this.playGen || !errData.fatal) return;
+        if (gen !== this.playGen || !errData.fatal || (this.tizen && hls !== this.hls)) return;
         // Stream sem extensão (rádio AAC/MP3, TS cru): se não é claramente HLS, tenta <video> direto uma vez.
         const urlLower = source.url.toLowerCase();
         const explicitHls = urlLower.includes('.m3u8') || urlLower.includes('.txt') || urlLower.includes('cloudfront-net.lat');
         if (errData.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR && !explicitHls && !this.triedDirectFallback) {
           this.triedDirectFallback = true;
           void this.playDirect(source, gen);
+          return;
+        }
+        // No VOD Samsung só o controlador externo decide reabrir após um erro fatal.
+        if (this.tizen && !source.isLive) {
+          const status = errData.response?.code || 0;
+          const rede = errData.type === Hls.ErrorTypes.NETWORK_ERROR &&
+            errData.details !== Hls.ErrorDetails.MANIFEST_PARSING_ERROR;
+          const definitivo = status >= 400 && status < 500 && status !== 408 && status !== 429;
+          const motivo = status >= 400 && status <= 599 ? 'HTTP ' + status : rede ? 'Erro de rede HLS' : 'Erro de mídia HLS';
+          this.tizen.aoFalhar(motivo, rede && !definitivo);
           return;
         }
         if (PLAYLIST_FATAL.has(errData.details) || retries >= 3) {
@@ -150,12 +203,17 @@ export class HlsPlayer implements TVPlayerInstance {
           this.events.onError?.(msg);
         }
       });
+      if (this.tizen) {
+        hls.loadSource(source.url);
+        if (this.hls === hls) hls.attachMedia(this.video);
+      }
     } else {
       await this.playDirect(source, gen);
     }
   }
 
   pause() {
+    if (this.tizen) this.tizen.pausado = true;
     this.video.pause();
   }
 
@@ -172,10 +230,19 @@ export class HlsPlayer implements TVPlayerInstance {
   }
 
   resume() {
+    if (this.tizen) {
+      this.tizen.pausado = false;
+      if (this.hls && !this.manifestoPronto) return;
+      this.video.play().catch(e => {
+        if (this.currentSource && e?.name !== 'AbortError') this.events.onError?.('Falha ao retomar vídeo');
+      });
+      return;
+    }
     this.video.play();
   }
 
   seek(seconds: number) {
+    if (this.tizen && this.hls && this.video.readyState < 1) this.hls.config.startPosition = seconds;
     if (this.video.readyState < 1) { this.pendingSeek = seconds; return; }
     this.pendingSeek = null;
     this.video.currentTime = Math.max(0, Math.min(seconds, this.video.duration || seconds));
@@ -200,6 +267,8 @@ export class HlsPlayer implements TVPlayerInstance {
   }
 
   destroy() {
+    for (const remover of this.removerOuvintes) remover();
+    this.removerOuvintes = [];
     this.stop();
   }
 
@@ -209,6 +278,13 @@ export class HlsPlayer implements TVPlayerInstance {
 
   getCurrentTime(): number {
     return this.video.currentTime || 0;
+  }
+
+  setVelocidadeTizen(v: number): boolean {
+    if (!this.tizen) return false;
+    this.video.playbackRate = v;
+    this.tizen.velocidade = v;
+    return true;
   }
 
   setAudioTrack(index: number) {

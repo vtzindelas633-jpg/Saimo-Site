@@ -7,6 +7,7 @@
 
 import { noAr } from '../../../src/services/uso';
 import { State } from '../core/State';
+import { Platform } from '../core/Platform';
 import { ehCanalDeAddon, resolverCanalDeAddon } from '../../../src/utils/addonCanais';
 import { Addons } from '../core/Addons';
 import { Channel, Api } from '../core/Api';
@@ -39,6 +40,7 @@ export class LiveScreen {
   private tentadas = new Set<number>();
   /** Vigia: fonte que não anda em PRAZO_FONTE ms desce para a seguinte. */
   private vigia: ReturnType<typeof setTimeout> | undefined;
+  private vigiaSuspensa = false;
   private static PRAZO_FONTE = 15000;
   /** A fonte no ar já tocou: um erro depois disso tenta ela de novo antes de trocar. */
   private confirmada = false;
@@ -91,6 +93,21 @@ export class LiveScreen {
     State.on('player-erro', () => {
       if (State.currentScreen === 'live' && !this.player2 && State.currentChannel) this.fonteFalhou();
     });
+    if (Platform.isTizen) {
+      State.on('app-oculto', () => {
+        if (State.currentScreen !== 'live') return;
+        this.cancelarTeclas();
+        if (this.vigia !== undefined) this.vigiaSuspensa = true;
+        this.pararVigia();
+        clearTimeout(this.prazoMulti);
+        this.player2?.suspender();
+      });
+      State.on('app-visivel', () => {
+        if (State.currentScreen !== 'live') return;
+        if (this.vigiaSuspensa && State.currentChannel) this.vigiar(State.currentChannel, State.currentVariantIndex);
+        this.player2?.retomar();
+      });
+    }
     const atualizarCanais = () => {
       if (State.currentScreen !== 'live') return;
       if (this.drawer.isOpen()) this.drawer.open(State.channels, State.currentChannel);
@@ -112,7 +129,7 @@ export class LiveScreen {
       State.channels = Api.getCachedChannelsSync();
       // Sem lista nenhuma não há o que tocar: leva a quem adiciona uma.
       if (State.channels.length === 0 && Api.semListas()) {
-        setTimeout(() => State.setScreen('minhas'), 0);
+        setTimeout(() => { if (!Platform.isTizen || State.currentScreen === 'live') State.setScreen('minhas'); }, 0);
         return;
       }
     }
@@ -210,6 +227,11 @@ export class LiveScreen {
     this.segundo = null;
     if (this.video2) this.video2.style.display = 'none';
     if (this.avisoMulti) this.avisoMulti.textContent = '';
+    if (Platform.isTizen) {
+      this.video2?.remove();
+      this.avisoMulti?.remove();
+      this.video2 = this.avisoMulti = null;
+    }
     this.janela(0, 0, 1920, 1080);
   }
 
@@ -250,10 +272,24 @@ export class LiveScreen {
     }
   }
 
+  private cancelarTeclas() {
+    clearTimeout(this.segurarOk);
+    clearTimeout(this.numericTimer);
+    this.numericBuffer = '';
+  }
+
   leave() {
+    if (Platform.isTizen) {
+      this.tuneSeq++;
+      this.isTuning = false;
+      this.vigiaSuspensa = false;
+      this.cancelarTeclas();
+      this.opcoes.fechar();
+      noAr('');
+    }
     LogoCarregando.esconder();
     this.element.classList.add('hidden');
-    clearInterval(this.vigia);
+    this.pararVigia();
     this.zapHud.hide();
     if (this.player2) this.sairMulti();
     this.fecharPainel();
@@ -298,7 +334,7 @@ export class LiveScreen {
     State.currentVariantIndex = idx;
 
     // Salva nas preferências
-    Storage.savePrefs({ ultimoCanal: channel.name });
+    if (!Platform.isTizen || Storage.getPrefs().ultimoCanal !== channel.name) Storage.savePrefs({ ultimoCanal: channel.name });
 
     const variant = channel.variants[idx];
     if (!variant) {
@@ -341,26 +377,33 @@ export class LiveScreen {
     if (seq === this.tuneSeq) this.isTuning = false;
   }
 
+  private pararVigia() {
+    clearInterval(this.vigia);
+    this.vigia = undefined;
+  }
+
   /**
    * Fonte que não andou no prazo é dada como morta; a que andou fica lembrada.
    * O tempo de partida é o primeiro que o fluxo novo informa — o do canal
    * anterior ficava no player e fazia trocar de fonte com o canal tocando.
    */
   private vigiar(channel: Channel, idx: number) {
-    clearInterval(this.vigia);
+    this.pararVigia();
     this.confirmada = false;
+    this.vigiaSuspensa = Platform.isTizen && document.hidden;
+    if (this.vigiaSuspensa) return;
     const comeco = Date.now();
     let base: number | null = null;
     this.vigia = setInterval(() => {
       if (State.currentChannel?.id !== channel.id || State.currentVariantIndex !== idx) {
-        clearInterval(this.vigia);
+        this.pararVigia();
         return;
       }
       const agora = this.player.getCurrentTime();
       if (base === null) {
         if (agora > 0) base = agora;
       } else if (agora > base + 1) {
-        clearInterval(this.vigia);
+        this.pararVigia();
         this.confirmada = true;
         LogoCarregando.esconder();
         this.retentou = false;
@@ -368,7 +411,7 @@ export class LiveScreen {
         return;
       }
       if (Date.now() - comeco >= LiveScreen.PRAZO_FONTE) {
-        clearInterval(this.vigia);
+        this.pararVigia();
         this.fonteFalhou();
       }
     }, 1000);
@@ -378,7 +421,12 @@ export class LiveScreen {
   private fonteFalhou() {
     const canal = State.currentChannel;
     if (!canal) return;
-    clearInterval(this.vigia);
+    this.pararVigia();
+    if (Platform.isTizen) {
+      this.tuneSeq++;
+      this.isTuning = false;
+      this.vigiaSuspensa = false;
+    }
     // A fonte já estava tocando: um tropeço da rede não é motivo para trocar.
     // Ela é reaberta uma vez; caindo de novo, aí sim desce para a seguinte.
     if (this.confirmada && !this.retentou) {
@@ -452,7 +500,8 @@ export class LiveScreen {
         // BACK: modal fecha; o painel deixa o Voltar ir para o Início
         if (this.sourceModal.isOpen()) {
           e.preventDefault();
-          e.stopPropagation();
+          if (Platform.isTizen) e.stopImmediatePropagation();
+          else e.stopPropagation();
           this.sourceModal.close();
         }
       }

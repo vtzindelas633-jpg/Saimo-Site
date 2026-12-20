@@ -4,6 +4,7 @@
  * canais/filmes favoritos e histórico.
  */
 
+import { Platform } from './Platform';
 import type { Json } from './json';
 import { chaveTitulo, gravarRegistro, lerRegistro } from '../../../src/conta/remocoes';
 import { idAtivo } from '../../../src/perfis/perfis';
@@ -56,6 +57,12 @@ export interface TVPreferences {
   abrirEm: 'canal' | 'inicio';
   zeroDelay: 'off' | 'equilibrado' | 'agressivo';
   audioInteligente: boolean;
+  altoDesempenhoTizen?: boolean;
+  semAnimacoesTizen?: boolean;
+  bufferTizen?: 'auto' | 'equilibrado' | 'estavel';
+  recuperarTizen?: boolean;
+  zeroDelayVodTizen?: boolean;
+  diagnosticoTizen?: boolean;
   upscaling: 'off' | 'hd' | '4k';
   versaoAudio: 'dub' | 'leg';
   proximoAutomatico: boolean;
@@ -80,6 +87,15 @@ const DEFAULT_PREFS: TVPreferences = {
   ultimoCanal: '',
   urlCanais: '',
   urlFilmes: '',
+};
+
+const PADRAO_TIZEN: Partial<TVPreferences> = {
+  altoDesempenhoTizen: true,
+  semAnimacoesTizen: false,
+  bufferTizen: 'auto',
+  recuperarTizen: true,
+  zeroDelayVodTizen: false,
+  diagnosticoTizen: false,
 };
 
 export class Storage {
@@ -123,10 +139,11 @@ export class Storage {
   private static ULTIMO_CANAL_KEY = 'saimo_tv_ultimo_canal';
 
   static getPrefs(): TVPreferences {
-    let prefs: TVPreferences = { ...DEFAULT_PREFS };
+    const prefs: TVPreferences = { ...DEFAULT_PREFS };
+    if (Platform.isTizen) Object.assign(prefs, PADRAO_TIZEN);
     try {
       const data = localStorage.getItem(this.PREFS_KEY);
-      if (data) prefs = { ...DEFAULT_PREFS, ...JSON.parse(data) };
+      if (data) Object.assign(prefs, JSON.parse(data));
       // 3.5.7: Zero Delay vem desligado; quem estava com ele ligado volta ao desligado uma vez.
       if (localStorage.getItem('saimo_zero_delay_off_v1') !== '1') {
         localStorage.setItem('saimo_zero_delay_off_v1', '1');

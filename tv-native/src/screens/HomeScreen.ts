@@ -9,6 +9,7 @@ import { LOJA } from '../loja';
  */
 
 import { State } from '../core/State';
+import { Platform } from '../core/Platform';
 import { Api, VODItem } from '../core/Api';
 import { Storage } from '../core/Storage';
 import { HeroBanner } from '../components/HeroBanner';
@@ -119,6 +120,13 @@ export class HomeScreen {
 
   leave() {
     this.element.classList.add('hidden');
+    if (Platform.isTizen) this.heroBanner.liberarFundo();
+    if (Platform.altoDesempenhoTizen) {
+      this.continueRail.setCards([]);
+      this.liveRail.setCards([]);
+      this.dynamicRails.forEach((r) => r.getElement().remove());
+      this.dynamicRails = [];
+    }
   }
 
   private focusFirstItem() {
@@ -134,9 +142,13 @@ export class HomeScreen {
 
   private syncFreshData() {
     Promise.all([
-      Api.fetchChannels(),
+      Api.fetchChannels().then((channels) => {
+        if (Platform.isTizen && channels.length) State.channels = channels;
+        return channels;
+      }),
       Api.fetchDestaques()
     ]).then(([channels, destaques]) => {
+      if (Platform.isTizen && this.element.classList.contains('hidden')) return;
       if (channels && channels.length > 0) {
         State.channels = channels;
         this.renderLiveRailSync();
@@ -153,10 +165,12 @@ export class HomeScreen {
   }
 
   private renderContinueWatching() {
+    if (Platform.isTizen && this.element.classList.contains('hidden')) return;
     const allProgress = Storage.getAllProgress();
     const progressList = Object.values(allProgress).sort((a, b) => b.updatedAt - a.updatedAt);
 
     if (progressList.length === 0) {
+      if (Platform.isTizen) this.continueRail.setCards([]);
       this.continueRail.getElement().style.display = 'none';
       return;
     }
@@ -219,7 +233,7 @@ export class HomeScreen {
       },
     }));
 
-    this.continueRail.setCards(cards);
+    this.continueRail.setCards(cards, Platform.altoDesempenhoTizen);
   }
 
   private renderLiveRailSync() {
@@ -259,7 +273,7 @@ export class HomeScreen {
       };
     });
 
-    this.liveRail.setCards(cards);
+    this.liveRail.setCards(cards, Platform.altoDesempenhoTizen);
   }
 
   private loadDestaquesSync() {

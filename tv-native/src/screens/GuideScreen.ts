@@ -5,6 +5,7 @@
  */
 
 import { State } from '../core/State';
+import { Platform } from '../core/Platform';
 import { Api, Channel } from '../core/Api';
 import { SpatialNav } from '../core/SpatialNav';
 
@@ -50,8 +51,10 @@ export class GuideScreen {
       State.channels = Api.getCachedChannelsSync();
       if (State.channels.length === 0) {
         Api.fetchChannels().then((c) => {
+          if (Platform.isTizen && State.currentScreen !== 'guide') return;
           State.channels = c;
           this.renderChannels();
+          if (Platform.isTizen) SpatialNav.focus(this.channelListEl.querySelector<HTMLElement>('.tv-guide-channel-item'));
         }).catch(() => {});
       }
     }
@@ -70,12 +73,27 @@ export class GuideScreen {
 
   leave() {
     this.element.classList.add('hidden');
+    if (Platform.altoDesempenhoTizen) {
+      this.selectedChannel = null;
+      this.channelListEl.textContent = '';
+      this.programmesContainer.textContent = '';
+    }
   }
 
   private renderChannels() {
     this.channelListEl.innerHTML = '';
+    this.acrescentarCanais(State.channels, 0);
+    if (State.channels.length > 0) {
+      this.selectedChannel = State.channels[0];
+      this.renderSchedule(this.selectedChannel);
+    }
+  }
 
-    State.channels.forEach((ch) => {
+  /** Mantém margem de navegação sem criar milhares de botões e logos ao abrir. */
+  private acrescentarCanais(canais: Channel[], inicio: number) {
+    const fim = Platform.altoDesempenhoTizen ? Math.min(inicio + 32, canais.length) : canais.length;
+    for (let i = inicio; i < fim; i++) {
+      const ch = canais[i];
       const item = document.createElement('div');
       item.className = 'tv-guide-channel-item nav-focusable';
       item.setAttribute('data-nav', 'true');
@@ -88,6 +106,9 @@ export class GuideScreen {
       `;
 
       item.addEventListener('nav-focus', () => {
+        if (i >= fim - 8 && fim < canais.length && this.channelListEl.childElementCount === fim) {
+          this.acrescentarCanais(canais, fim);
+        }
         this.selectedChannel = ch;
         this.renderSchedule(ch);
       });
@@ -97,11 +118,6 @@ export class GuideScreen {
       });
 
       this.channelListEl.appendChild(item);
-    });
-
-    if (State.channels.length > 0) {
-      this.selectedChannel = State.channels[0];
-      this.renderSchedule(this.selectedChannel);
     }
   }
 

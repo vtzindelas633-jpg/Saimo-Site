@@ -93,6 +93,11 @@ export class Escolha {
     if (this.aberta()) marcarFechamentoDePainel();
     this.element.classList.add('hidden');
     SpatialNav.setTrap(null);
+    if (Platform.isTizen) {
+      if (this.element.contains(SpatialNav.getCurrent())) SpatialNav.limpar();
+      this.lista.textContent = '';
+    }
     if (this.devolverFoco && document.body.contains(this.devolverFoco)) SpatialNav.focus(this.devolverFoco);
+    if (Platform.isTizen) this.devolverFoco = null;
   }
 }

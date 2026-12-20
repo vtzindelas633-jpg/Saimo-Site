@@ -1,0 +1,95 @@
+// Teste local opcional com Playwright e Chromium. Não abre servidores externos.
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const raiz = path.resolve(__dirname, '../../build/tv/tizen');
+
+async function verificar(browser, samsung) {
+  const erros = [], pedidos = [];
+  const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+  page.setDefaultTimeout(4000);
+  page.on('pageerror', erro => { erros.push(erro.message); console.error(erro.message); });
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.host === 'tv.test') {
+      if (url.pathname.includes('$WEBAPIS')) return route.fulfill({contentType:'text/javascript', body:''});
+      return route.fulfill({path: path.join(raiz, url.pathname)});
+    }
+    pedidos.push(url.pathname);
+    if (url.pathname === '/catalogo.txt') {
+      return route.fulfill({contentType:'text/plain', body: 'Canal: Teste\nFonte: https://teste.invalid/live.m3u8\n'});
+    }
+    return route.fulfill({status:404,body:''});
+  });
+  await page.addInitScript(tizen => {
+    if (tizen) {
+      window.tizen = { tvinputdevice: { registerKey() {} } };
+      let state = 'NONE', listener;
+      window.calls = [];
+      window.webapis = { avplay: {
+        getState: () => state,
+        open() { window.calls.push('open'); state = 'IDLE'; },
+        setListener(l) { listener = l; },
+        setBufferingParam(_,unit,n) { window.calls.push([state,unit,n]); },
+        setDisplayRect() {}, setDisplayMethod() {},
+        prepareAsync(ok) { setTimeout(() => { state = 'READY'; ok(); }, 10); },
+        getDuration: () => 0, getTotalTrackInfo: () => [],
+        getCurrentStreamInfo: () => [{type:'VIDEO',extra_info:'{"Width":"1920","Height":"1080"}'}],
+        play() { state = 'PLAYING'; listener.oncurrentplaytime(1000); },
+        stop() { state = 'IDLE'; }, close() { window.calls.push('close'); state = 'NONE'; },
+      }};
+    }
+    localStorage.setItem('saimo-boas-vindas-feito','1');
+    localStorage.setItem('saimo_zero_delay_off_v1','1');
+    if (!localStorage.getItem('saimo_tv_prefs')) localStorage.setItem('saimo_tv_prefs',
+      JSON.stringify({zeroDelay:'agressivo',audioInteligente:false,urlCanais:'https://listas.invalid/'}));
+  }, samsung);
+  await page.goto('https://tv.test/index.html');
+  const ajustes = async () => {
+    await page.locator('[data-tab-id="ajustes"]').click();
+    await page.locator('#setting-grupo-reproducao').click();
+    await page.locator('#setting-regionais.nav-focused').waitFor();
+  };
+  await ajustes();
+  const valor = id => page.locator('#setting-' + id + ' .tv-settings-item-value').innerText();
+  assert.equal(await valor('audio-inteligente'),'Desativado');
+  if (samsung) {
+    assert.equal(await valor('zeroDelayVodTizen'), 'Desativado');
+    assert.equal(await valor('recuperarTizen'), 'Ativado');
+    assert.equal(await valor('bufferTizen'), 'Automático');
+    for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown');
+    await page.locator('#setting-bufferTizen.nav-focused').waitFor();
+    for (const nome of ['Equilibrado','Estabilidade máxima','Automático']) {
+      await page.keyboard.press('Enter');
+      assert.equal(await valor('bufferTizen'), nome);
+      assert.equal(await page.locator('#setting-bufferTizen.nav-focused').count(),1);
+    }
+    await page.locator('#setting-semAnimacoesTizen').click();
+    await page.locator('#setting-diagnosticoTizen').click();
+    await page.reload();
+    await page.locator('html.tizen-sem-animacoes.tizen-alto-desempenho').waitFor();
+    const prefs = await page.evaluate(() => JSON.parse(localStorage.getItem('saimo_tv_prefs')));
+    assert.equal(prefs.zeroDelay,'agressivo');
+    assert.equal(prefs.audioInteligente,false);
+    assert.equal(prefs.zeroDelayVodTizen,false);
+    await page.locator('[data-tab-id="ao_vivo"]').click();
+    await page.getByText(/AVPlay.*1920 × 1080.*Reproduzindo/).waitFor();
+    await page.locator('[data-tab-id="inicio"]').click();
+    await page.locator('#diagnostico-tizen').waitFor({state:'detached'});
+    const calls = await page.evaluate(() => window.calls);
+    assert.deepEqual(calls,['open',['IDLE','PLAYER_BUFFER_SIZE_IN_SECOND',4],['IDLE','PLAYER_BUFFER_SIZE_IN_SECOND',4],'close']);
+    assert.equal(pedidos.filter(p => p === '/c/k').length,0);
+  } else {
+    assert.equal(await page.locator('#setting-bufferTizen').count(),0);
+    assert.equal(await page.locator('html.tizen-alto-desempenho').count(),0);
+  }
+  assert.deepEqual(erros,[]);
+  console.log(samsung ? 'Tizen simulado' : 'Navegador sem Tizen', 'OK');
+  await page.close();
+}
+
+(async () => {
+  const browser = await chromium.launch({executablePath:process.env.CHROMIUM || '/usr/bin/chromium',headless:true});
+  try { await verificar(browser,true); await verificar(browser,false); }
+  finally { await browser.close(); }
+})().catch(e => { console.error(e); process.exitCode = 1; });

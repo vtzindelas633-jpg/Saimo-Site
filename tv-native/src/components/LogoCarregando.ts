@@ -1,3 +1,5 @@
+import { Platform } from '../core/Platform';
+
 /**
  * Logo que serve de carregamento: aparece apagada e em tons de cinza e vai
  * ganhando cor da esquerda para a direita enquanto o vídeo abre. Sem medida real
@@ -13,11 +15,15 @@ export class LogoCarregando {
     this.esconder();
     const el = document.createElement('div');
     el.className = 'tv-logo-carregando';
-    el.innerHTML = `<img class="base" src="${imagem.replace(/"/g, '&quot;')}" alt=""><div class="cor"><img src="${imagem.replace(/"/g, '&quot;')}" alt=""></div>`;
+    const simples = Platform.altoDesempenhoTizen || (Platform.isTizen && document.documentElement.classList.contains('tizen-sem-animacoes'));
+    el.innerHTML = simples
+      ? `<img decoding="async" src="${imagem.replace(/"/g, '&quot;')}" alt="">`
+      : `<img class="base" src="${imagem.replace(/"/g, '&quot;')}" alt=""><div class="cor"><img src="${imagem.replace(/"/g, '&quot;')}" alt=""></div>`;
     // Troca para a logo do Saimo se a do canal/filme não carregar.
     el.querySelectorAll('img').forEach((i) => { i.onerror = () => { i.onerror = null; i.src = '/icons/icon-192.png'; }; });
     document.body.appendChild(el);
     this.el = el;
+    if (simples) return;
     // Reflow antes de ligar a animação.
     void el.offsetWidth;
     el.classList.add('anda');

@@ -5,6 +5,7 @@ import { SpatialNav } from '../core/SpatialNav';
 import { Storage } from '../core/Storage';
 import { Api } from '../core/Api';
 import { State } from '../core/State';
+import { Platform } from '../core/Platform';
 
 export class FavoritesScreen {
   private element: HTMLElement;
@@ -33,8 +34,19 @@ export class FavoritesScreen {
   enter() {
     this.element.classList.remove('hidden');
     this.fileiras.innerHTML = '';
-    const canais = State.channels.filter((c) => Storage.getFavoriteChannels().has(c.name));
-    const titulos = Api.getSearchPool().filter((v) => Storage.getFavoriteVOD().has(v.title));
+    // Em catálogos grandes, ler e decodificar os mesmos favoritos por título
+    // congela a tela. Usa uma fotografia das duas listas por entrada no Tizen.
+    const canaisFav = Platform.isTizen ? Storage.getFavoriteChannels() : null;
+    const vodFav = Platform.isTizen ? Storage.getFavoriteVOD() : null;
+    if (canaisFav?.size && !State.channels.length) {
+      Api.fetchChannels().then((c) => {
+        if (!c.length || State.currentScreen !== 'favorites') return;
+        State.channels = c;
+        this.enter();
+      }).catch(() => {});
+    }
+    const canais = State.channels.filter((c) => (canaisFav || Storage.getFavoriteChannels()).has(c.name));
+    const titulos = Api.getSearchPool().filter((v) => (vodFav || Storage.getFavoriteVOD()).has(v.title));
     const total = canais.length + titulos.length;
     this.conta.textContent = `${total} títulos`;
     this.vazio.classList.toggle('hidden', total > 0);
@@ -55,5 +67,6 @@ export class FavoritesScreen {
 
   leave() {
     this.element.classList.add('hidden');
+    if (Platform.altoDesempenhoTizen) this.fileiras.textContent = '';
   }
 }

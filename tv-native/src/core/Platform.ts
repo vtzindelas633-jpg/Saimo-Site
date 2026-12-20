@@ -32,6 +32,8 @@ export class Platform {
   static brand: TVBrand = 'browser';
   static isTizen = false;
   static isWebOS = false;
+  /** Sincronizado com os Ajustes ao iniciar e ao mudar o modo da Samsung. */
+  static altoDesempenhoTizen = false;
 
   static init() {
     const ua = navigator.userAgent;

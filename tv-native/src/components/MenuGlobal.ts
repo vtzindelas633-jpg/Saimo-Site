@@ -7,6 +7,7 @@ import { LOJA } from '../loja';
 
 import { State, MenuTab } from '../core/State';
 import { SpatialNav } from '../core/SpatialNav';
+import { Platform } from '../core/Platform';
 import { icone } from './Icones';
 import { assinar as assinarPerfis, ativo as perfilAtivo } from '../../../src/perfis/perfis';
 import { avatarHtml } from '../screens/PerfisScreen';
@@ -35,6 +36,10 @@ export class MenuGlobal {
 
     this.renderTabs();
     this.startClock();
+    if (Platform.isTizen) {
+      State.on('app-oculto', () => clearTimeout(this.clockTimer));
+      State.on('app-visivel', () => this.startClock());
+    }
 
     State.on('screen-changed', () => this.updateActiveTab());
     State.on('extras-unlocked', () => this.renderTabs());
@@ -100,7 +105,16 @@ export class MenuGlobal {
     });
   }
 
+  setVisible(visible: boolean) {
+    this.element.style.display = visible ? 'flex' : 'none';
+    if (Platform.isTizen) this.startClock();
+  }
+
   private startClock() {
+    if (Platform.isTizen) {
+      clearTimeout(this.clockTimer);
+      if (document.hidden || this.element.style.display === 'none') return;
+    }
     const update = () => {
       const now = new Date();
       const h = String(now.getHours()).padStart(2, '0');
@@ -108,7 +122,9 @@ export class MenuGlobal {
       this.clockElement.textContent = `${h}:${m}`;
     };
     update();
-    this.clockTimer = setInterval(update, 20000);
+    this.clockTimer = Platform.isTizen
+      ? setTimeout(() => this.startClock(), 60000 - Date.now() % 60000)
+      : setInterval(update, 20000);
   }
 
   focus() {

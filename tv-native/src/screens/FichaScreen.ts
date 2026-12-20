@@ -8,6 +8,7 @@
  */
 
 import { State } from '../core/State';
+import { Platform } from '../core/Platform';
 import { desmarcarAssistido, ehAssistido, marcarAssistido } from '../../../src/services/assistidos';
 import { VODItem, Api } from '../core/Api';
 import { Addons, TvAddonStreamOption } from '../core/Addons';
@@ -142,6 +143,7 @@ export class FichaScreen {
 
     // Foca o botão assistir imediatamente
     setTimeout(() => {
+      if (Platform.isTizen && this.currentItem !== vod) return;
       const playBtn = this.actionsContainer.querySelector<HTMLElement>('#ficha-btn-play');
       if (playBtn) SpatialNav.focus(playBtn);
     }, 50);
@@ -153,6 +155,16 @@ export class FichaScreen {
   leave() {
     this.element.classList.add('hidden');
     this.sourceModal.close();
+    if (Platform.isTizen) this.currentItem = null;
+    if (Platform.altoDesempenhoTizen) {
+      this.posterEl.removeAttribute('src');
+      this.backdropEl.removeAttribute('src');
+      this.episodesRail.setCards([]);
+      this.castRail.setCards([]);
+      this.similarRail.setCards([]);
+      this.seasonsContainer.textContent = '';
+      this.actionsContainer.textContent = '';
+    }
   }
 
   private renderInitialDetails(item: VODItem) {
@@ -244,6 +256,7 @@ export class FichaScreen {
     // 2. Resolve fontes reais de reprodução
     if (!item.isSeries) {
       const baseSources = await Api.resolveMovieSources(item);
+      if (Platform.isTizen && this.currentItem !== item) return;
       let addonStreams: TvAddonStreamOption[] = [];
       if (Addons.hasStreamAddons()) {
         addonStreams = await Addons.resolveMediaStreams(item).catch(() => []);
@@ -260,6 +273,7 @@ export class FichaScreen {
       this.renderActionButtons(item);
     } else {
       await Api.resolveSeriesEpisodes(item);
+      if (Platform.isTizen && this.currentItem !== item) return;
       if ((!item.seasons || item.seasons.length === 0) && Addons.hasEnabled()) {
         await Addons.resolveSeriesEpisodes(item);
       }
@@ -385,6 +399,8 @@ export class FichaScreen {
 
     // Foco no Assistir, a não ser que a pessoa já tenha descido para outra parte da ficha.
     setTimeout(() => {
+      if (Platform.isTizen && !this.actionsContainer.contains(playBtn)) return;
+      if (Platform.isTizen && this.currentItem !== item) return;
       const atual = SpatialNav.getCurrent();
       if (!atual || !this.element.contains(atual) || this.actionsContainer.contains(atual) || !document.body.contains(atual)) {
         SpatialNav.focus(playBtn);

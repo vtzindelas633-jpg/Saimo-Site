@@ -65,6 +65,18 @@ class SaimoTVApp {
 
   constructor() {
     Platform.init();
+    if (Platform.isTizen) {
+      const classes = document.documentElement.classList;
+      classes.add('tizen');
+      const atualizarDesempenho = () => {
+        const prefs = Storage.getPrefs();
+        Platform.altoDesempenhoTizen = prefs.altoDesempenhoTizen;
+        classes.toggle('tizen-alto-desempenho', prefs.altoDesempenhoTizen);
+        classes.toggle('tizen-sem-animacoes', prefs.semAnimacoesTizen);
+      };
+      atualizarDesempenho();
+      window.addEventListener('desempenho-tizen', atualizarDesempenho);
+    }
     ajustarEscalaTv(window);
     window.addEventListener('resize', () => ajustarEscalaTv(window));
     setTimeout(() => ajustarEscalaTv(window), 800);
@@ -74,7 +86,6 @@ class SaimoTVApp {
     iniciarBrilho();
     // Conta Saimo (opcional): sem login, não faz nada.
     iniciarConta(adaptadorDaTv);
-    if (Platform.isTizen) document.documentElement.classList.add('tizen');
 
     this.videoEl = document.getElementById('tv-video') as HTMLVideoElement;
     this.screensContainer = document.getElementById('tv-screens-container') as HTMLElement;
@@ -103,7 +114,10 @@ class SaimoTVApp {
     if (Platform.isTizen || Platform.isWebOS) {
       document.addEventListener('visibilitychange', () => {
         if (document.hidden) { State.emit('app-oculto'); player.suspender?.(); }
-        else player.retomar?.();
+        else {
+          player.retomar?.();
+          if (Platform.isTizen) State.emit('app-visivel');
+        }
       });
     }
 
@@ -134,8 +148,21 @@ class SaimoTVApp {
     State.on('abrir-perfis', (modo: 'escolher' | 'gerenciar') => telaPerfis.abrir(modo || 'escolher'));
 
     Addons.initBridge();
-    setTimeout(() => { verificarNovosEpisodios().catch(() => {}); }, 20000);
-    setInterval(() => { verificarNovosEpisodios().catch(() => {}); }, 1800000);
+    // A consulta pode baixar o catálogo inteiro. Se vencer durante o vídeo,
+    // guarda uma só consulta para quando a pessoa voltar à navegação.
+    let pendente = false;
+    const verificar = () => {
+      pendente = Platform.altoDesempenhoTizen &&
+        (document.hidden || ['live', 'player', 'novelinha'].includes(State.currentScreen));
+      if (!pendente) verificarNovosEpisodios().catch(() => {});
+    };
+    if (Platform.isTizen) {
+      const retomar = () => { if (pendente) verificar(); };
+      State.on('app-visivel', retomar);
+      State.on('screen-changed', retomar);
+    }
+    setTimeout(verificar, 20000);
+    setInterval(verificar, 1800000);
     // Versão nova publicada: avisa onde baixar (o app de fora da loja não se troca sozinho).
     if (!LOJA) vigiarVersaoNova();
 
@@ -146,7 +173,7 @@ class SaimoTVApp {
 
     // Escuta mudanças de tela do State
     State.on('tela-cheia', (cheia: boolean) => {
-      this.menuGlobal.getElement().style.display = cheia ? 'none' : 'flex';
+      this.menuGlobal.setVisible(!cheia);
     });
     State.on('screen-changed', ({ screen, previous }) => {
       this.handleScreenTransition(screen, previous);
@@ -172,10 +199,13 @@ class SaimoTVApp {
   private async boot() {
     console.info('[SaimoTV] Iniciando aplicação nativa 1080p...');
 
-    // Pré-carrega canais e destaques da tela inicial em background de forma assíncrona
-    Api.fetchDestaques().catch(() => {});
-    Api.fetchChannels().then((c) => { if (c.length) State.channels = c; }).catch(() => {});
-    Api.fetchEPG();
+    // No Tizen as próprias telas Início e Ao vivo já carregam seus dados na
+    // entrada. Evita baixar e analisar os mesmos catálogos duas vezes no boot.
+    if (!Platform.altoDesempenhoTizen) {
+      Api.fetchDestaques().catch(() => {});
+      Api.fetchChannels().then((c) => { if (c.length) State.channels = c; }).catch(() => {});
+    }
+    if (!Platform.altoDesempenhoTizen || Api.enderecoSaimo('canais')) Api.fetchEPG();
 
     // Sem conta e sem ter escolhido "entrar sem login": primeiro a tela de boas-vindas.
     mostrarBoasVindas(() => this.depoisDasBoasVindas());
@@ -202,10 +232,12 @@ class SaimoTVApp {
     if (prevInstance && typeof prevInstance.leave === 'function') {
       prevInstance.leave();
     }
+    if (Platform.isTizen && (!SpatialNav.noMenu() || ['live', 'player', 'novelinha', 'perfis'].includes(nextScreen))) {
+      SpatialNav.limpar();
+    }
 
     // Mostra/esconde o menu do topo
-    const menuEl = this.menuGlobal.getElement();
-    menuEl.style.display = nextScreen === 'player' || nextScreen === 'novelinha' || nextScreen === 'perfis' ? 'none' : 'flex';
+    this.menuGlobal.setVisible(nextScreen !== 'player' && nextScreen !== 'novelinha' && nextScreen !== 'perfis');
     // Na Samsung o vídeo fica atrás da página: o fundo tem de sumir.
     const comVideo = nextScreen === 'live' || nextScreen === 'player';
     document.documentElement.classList.toggle('video-ativo', comVideo);

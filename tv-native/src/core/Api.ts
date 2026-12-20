@@ -10,6 +10,7 @@ import { canaisDosAddons } from '../../../src/utils/addonCanais';
  */
 
 import { Storage } from './Storage';
+import { Platform } from './Platform';
 import { MinhasListas } from './MinhasListas';
 import { ListaVod } from './ListaVod';
 import { LOJA } from '../loja';
@@ -289,14 +290,26 @@ export class Api {
     });
   }
 
+  private static pedidoCanais?: Promise<Channel[]>;
+
   static async fetchChannels(forceRefresh = false): Promise<Channel[]> {
+    if (!Platform.isTizen) return this.carregarCanais(forceRefresh);
+    // Trocar de tela antes de o catálogo chegar não inicia outro download.
+    // Alterações de listas usam forceRefresh e sempre iniciam uma nova leitura.
+    if (!forceRefresh && this.pedidoCanais) return this.pedidoCanais;
+    const pedido = this.pedidoCanais = this.carregarCanais(forceRefresh);
+    try { return await pedido; }
+    finally { if (this.pedidoCanais === pedido) this.pedidoCanais = undefined; }
+  }
+
+  private static async carregarCanais(forceRefresh: boolean): Promise<Channel[]> {
     const netFresh = this.channelsFetchedAt > 0 && Date.now() - this.channelsFetchedAt < 5 * 60 * 1000;
     if (!forceRefresh && netFresh && this.channelsCache.length > 0) {
       return this.channelsCache;
     }
 
     // Se temos em cache local, popula imediatamente para a UI não esperar
-    const cached = Storage.getCachedChannels();
+    const cached = Platform.isTizen && this.channelsCache.length ? null : Storage.getCachedChannels();
     if (cached && cached.length > 0 && this.channelsCache.length === 0) {
       this.channelsCache = this.soOQueATvAbre(cached);
     }

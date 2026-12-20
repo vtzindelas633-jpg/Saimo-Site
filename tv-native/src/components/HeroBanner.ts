@@ -32,6 +32,12 @@ export class HeroBanner {
 
   private fundoMarcado: ReturnType<typeof setTimeout> | undefined;
 
+  liberarFundo() {
+    clearTimeout(this.fundoMarcado);
+    this.bgEl.style.display = 'none';
+    this.bgEl.removeAttribute('src');
+  }
+
   /**
    * O fundo é uma imagem de tela inteira com máscara: baixar, decodificar e
    * redesenhar a cada cartão por onde o foco passa travava a navegação. O texto

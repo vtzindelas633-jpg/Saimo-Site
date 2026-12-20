@@ -80,24 +80,29 @@ export class SettingsScreen {
     }, true);
   }
 
+  // No Tizen o DOM novo já pode receber o foco. Um timer atrasado da tela
+  // anterior roubava a primeira seta e ainda podia refocar uma tela fechada.
+  private focarAjuste(posicao = 0) {
+    const focar = () => {
+      const itens = this.listContainer.querySelectorAll<HTMLElement>('.tv-settings-item');
+      const alvo = itens[Math.min(posicao, itens.length - 1)];
+      if (alvo) SpatialNav.focus(alvo);
+    };
+    if (Platform.isTizen) focar();
+    else setTimeout(focar, 50);
+  }
+
   private fecharGrupo() {
     this.grupo = null;
     this.renderSettings();
-    setTimeout(() => {
-      const itens = this.listContainer.querySelectorAll<HTMLElement>('.tv-settings-item');
-      const alvo = itens[Math.min(this.posGrupo, itens.length - 1)];
-      if (alvo) SpatialNav.focus(alvo);
-    }, 50);
+    this.focarAjuste(this.posGrupo);
   }
 
   private abrirGrupo(id: string, posicao: number) {
     this.posGrupo = posicao;
     this.grupo = id;
     this.renderSettings();
-    setTimeout(() => {
-      const primeiro = this.listContainer.querySelector<HTMLElement>('.tv-settings-item');
-      if (primeiro) SpatialNav.focus(primeiro);
-    }, 50);
+    this.focarAjuste();
   }
 
   getElement(): HTMLElement {
@@ -176,10 +181,7 @@ export class SettingsScreen {
     this.renderSettings();
 
     if (!estadoConta().token) document.getElementById('setting-conta')?.classList.add('destaque-conta');
-    setTimeout(() => {
-      const firstItem = this.listContainer.querySelector<HTMLElement>('.tv-settings-item');
-      if (firstItem) SpatialNav.focus(firstItem);
-    }, 50);
+    this.focarAjuste();
   }
 
   leave() {
@@ -244,8 +246,15 @@ export class SettingsScreen {
       `;
 
       item.addEventListener('click', () => {
+        const manterFoco = Platform.isTizen && this.grupo === 'reproducao' && SpatialNav.getCurrent() === item;
+        const topo = manterFoco ? this.listContainer.scrollTop : 0;
         onClick();
+        if (Platform.isTizen && !this.listContainer.contains(item)) return;
         this.renderSettings();
+        if (manterFoco && !this.caixa && this.grupo === 'reproducao' && SpatialNav.getCurrent() === item) {
+          this.listContainer.scrollTop = topo;
+          SpatialNav.focus(document.getElementById(item.id), false);
+        }
       });
 
       this.listContainer.appendChild(item);
@@ -335,9 +344,9 @@ export class SettingsScreen {
 
     addOption(
       'zero-delay',
-      'Modo Zero Delay (Buffer de Baixa Latência)',
+      Platform.isTizen ? 'Modo Zero Delay ao vivo' : 'Modo Zero Delay (Buffer de Baixa Latência)',
       prefs.zeroDelay === 'agressivo'
-        ? 'Agressivo (Instantâneo)'
+        ? (Platform.isTizen ? 'Agressivo' : 'Agressivo (Instantâneo)')
         : prefs.zeroDelay === 'equilibrado'
         ? 'Equilibrado'
         : 'Desativado',
@@ -351,10 +360,37 @@ export class SettingsScreen {
       }
     );
 
+    if (Platform.isTizen) {
+      const perfis = [['auto', 'Automático'], ['equilibrado', 'Equilibrado'], ['estavel', 'Estabilidade máxima']] as const;
+      const alternar = (id: 'altoDesempenhoTizen' | 'zeroDelayVodTizen' | 'recuperarTizen' | 'diagnosticoTizen' | 'semAnimacoesTizen', titulo: string) => {
+        addOption(id, titulo, prefs[id] ? 'Ativado' : 'Desativado', () => {
+          Storage.savePrefs({ [id]: !prefs[id] });
+          if (id === 'altoDesempenhoTizen' || id === 'semAnimacoesTizen') {
+            window.dispatchEvent(new Event('desempenho-tizen'));
+          }
+        });
+      };
+      addSection('Desempenho na Samsung');
+      alternar('altoDesempenhoTizen', 'Modo de alto desempenho');
+      addOption('bufferTizen', 'Buffer de filmes e séries',
+        prefs.zeroDelayVodTizen ? 'Zero Delay' : rotuloDe(perfis, prefs.bufferTizen),
+        () => Storage.savePrefs({
+          bufferTizen: prefs.zeroDelayVodTizen ? prefs.bufferTizen : seguinte(perfis, prefs.bufferTizen),
+          zeroDelayVodTizen: false,
+        }));
+      alternar('zeroDelayVodTizen', 'Zero Delay em filmes e séries');
+      alternar('recuperarTizen', 'Recuperação automática de filmes e séries');
+      alternar('diagnosticoTizen', 'Diagnóstico de reprodução');
+      alternar('semAnimacoesTizen', 'Desativar todas as animações');
+      addSection('Áudio e episódios');
+    }
+
     addOption(
       'audio-inteligente',
       'Áudio Inteligente (Normalização de Volume)',
-      prefs.audioInteligente ? 'Ativado' : 'Desativado',
+      prefs.audioInteligente
+        ? (Platform.isTizen && window.webapis?.avplay ? 'Ativado · AVPlay usa o áudio da TV' : 'Ativado')
+        : 'Desativado',
       () => {
         Storage.savePrefs({ audioInteligente: !prefs.audioInteligente });
       }

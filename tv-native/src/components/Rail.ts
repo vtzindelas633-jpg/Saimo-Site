@@ -4,6 +4,7 @@
  */
 
 import type { Json } from '../core/json';
+import { Platform } from '../core/Platform';
 
 
 export interface CardModel {
@@ -129,7 +130,8 @@ export class Rail {
       Rail.loteMarcado = true;
       setTimeout(() => { Rail.loteMarcado = false; Rail.nesteLote = 0; }, 0);
     }
-    if (Rail.nesteLote++ < Rail.FILEIRAS_NA_HORA) { this.completarAte(Rail.NA_HORA); return; }
+    const imediatas = Platform.altoDesempenhoTizen ? 2 : Rail.FILEIRAS_NA_HORA;
+    if (Rail.nesteLote++ < imediatas) { this.completarAte(Rail.NA_HORA); return; }
     this.dormindo = true;
     Rail.dormentes.push(this);
     if (!Rail.conferenciaMarcada) {
@@ -154,7 +156,9 @@ export class Rail {
       if (!rail.dormindo) continue;
       const el = rail.element;
       if (document.body.contains(el) && el.offsetParent !== null && el.getBoundingClientRect().top < limite) rail.acordar();
-      else if (document.body.contains(el)) restam.push(rail);
+      // No Tizen, a partir daqui o WeakMap e o foco nos vizinhos bastam.
+      // A lista estática manteria vivas telas e imagens já removidas.
+      else if (!Platform.isTizen && document.body.contains(el)) restam.push(rail);
     }
     Rail.dormentes = restam;
   }
@@ -166,13 +170,16 @@ export class Rail {
       cardEl.id = `card-${card.id}`;
 
       // Conteúdo do Card
+      // Chromium 69 (TU8000) ignora loading="lazy". Em fileiras que exigem
+      // todos os botões desde o início, só as capas próximas recebem src.
+      const atributo = Platform.altoDesempenhoTizen && idx >= Rail.NA_HORA ? 'data-capa' : 'src';
       let innerHtml: string;
       if (this.isWide) {
         innerHtml = `
           <div class="tv-card-wide-inner">
             ${card.badge ? `<span class="tv-selo">${card.badge}</span>` : ''}
-            ${card.image ? `<img class="tv-card-img ${card.image2 ? 'par' : ''}" src="${esc(card.image)}" onerror="${AO_FALHAR}" loading="${idx < 14 ? 'eager' : 'lazy'}" decoding="async" alt="" />` : ''}
-            ${card.image2 ? `<span class="tv-x">x</span><img class="tv-card-img par" src="${esc(card.image2)}" onerror="this.style.display='none'" loading="${idx < 14 ? 'eager' : 'lazy'}" decoding="async" alt="" />` : ''}
+            ${card.image ? `<img class="tv-card-img ${card.image2 ? 'par' : ''}" ${atributo}="${esc(card.image)}" onerror="${AO_FALHAR}" loading="${idx < 14 ? 'eager' : 'lazy'}" decoding="async" alt="" />` : ''}
+            ${card.image2 ? `<span class="tv-x">x</span><img class="tv-card-img par" ${atributo}="${esc(card.image2)}" onerror="this.style.display='none'" loading="${idx < 14 ? 'eager' : 'lazy'}" decoding="async" alt="" />` : ''}
             <div class="tv-card-placeholder" style="display:${card.image ? 'none' : 'flex'}">${esc(card.title.trim().charAt(0).toUpperCase())}</div>
           </div>
           <div class="tv-card-title">${esc(card.title)}</div>
@@ -185,7 +192,7 @@ export class Rail {
       } else {
         innerHtml = `
           <div class="tv-card-poster-wrap">
-            ${card.image ? `<img class="tv-card-img" src="${esc(card.image)}" onerror="${AO_FALHAR}" loading="${idx < 14 ? 'eager' : 'lazy'}" decoding="async" alt="" />` : ''}
+            ${card.image ? `<img class="tv-card-img" ${atributo}="${esc(card.image)}" onerror="${AO_FALHAR}" loading="${idx < 14 ? 'eager' : 'lazy'}" decoding="async" alt="" />` : ''}
             <div class="tv-card-placeholder" style="display:${card.image ? 'none' : 'flex'}">${esc(card.title.trim().charAt(0).toUpperCase())}</div>
             ${card.badge ? `<span class="tv-card-badge" style="background:${card.badgeColor || '#00e3ff'}">${card.badge}</span>` : ''}
             ${card.onRemove ? `<span role="button" class="tv-card-remove" title="Remover de Continuar assistindo">×</span>` : ''}
@@ -243,6 +250,16 @@ export class Rail {
       cardEl.addEventListener('nav-focus', () => {
         // O foco chegou aqui: os próximos já ficam prontos antes de serem pedidos.
         this.completarAte(idx + 1 + Rail.NA_HORA);
+        if (Platform.isTizen) {
+          const itens = this.itemsContainer.children;
+          const fim = Math.min(idx + Rail.NA_HORA, itens.length);
+          for (let i = Math.max(idx - 4, Rail.NA_HORA); i < fim; i++) {
+            itens[i].querySelectorAll<HTMLImageElement>('img[data-capa]').forEach((img) => {
+              img.src = img.getAttribute('data-capa')!;
+              img.removeAttribute('data-capa');
+            });
+          }
+        }
         this.acordarVizinhas();
         card.onFocus?.();
       });

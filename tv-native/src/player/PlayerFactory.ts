@@ -11,8 +11,8 @@ import { HlsPlayer } from './HlsPlayer';
 
 export class PlayerFactory {
   static create(videoElement: HTMLVideoElement, events: PlayerEvents): TVPlayerInstance {
-    if (Platform.isTizen && window.webapis?.avplay) {
-      console.info('[SaimoTV] Usando player de hardware Tizen AVPlay');
+    if (Platform.isTizen) {
+      console.info('[SaimoTV] Usando player Tizen');
       return new TizenAVPlayer(videoElement, events);
     } else if (Platform.isWebOS) {
       console.info('[SaimoTV] Usando player acelerado LG webOS');

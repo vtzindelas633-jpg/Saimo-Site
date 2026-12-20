@@ -8,6 +8,7 @@ import { Channel, Api } from '../core/Api';
 import { SpatialNav } from '../core/SpatialNav';
 import { Storage } from '../core/Storage';
 import { State } from '../core/State';
+import { Platform } from '../core/Platform';
 import { MinhasListas } from '../core/MinhasListas';
 import { Addons } from '../core/Addons';
 import { escolherLista, separarPorLista } from '../../../src/utils/filtroDeLista';
@@ -48,6 +49,7 @@ export class ChannelDrawer {
   private topo = 0;
   private area: 'lista' | 'chips' = 'lista';
   private escolhendo = false;
+  private chipsAtivos = '';
 
   constructor(
     private onSelectChannel: (channel: Channel) => void,
@@ -80,6 +82,7 @@ export class ChannelDrawer {
   }
 
   open(channels: Channel[], atual: Channel | null) {
+    this.chipsAtivos = '';
     this.canais = channels;
     const separado = separarCanais(channels);
     this.listas = separado.opcoes;
@@ -107,6 +110,10 @@ export class ChannelDrawer {
 
   close() {
     this.element.classList.add('hidden');
+    if (Platform.altoDesempenhoTizen) {
+      this.todos = this.canais = this.filtrados = [];
+      this.listaEl.textContent = '';
+    }
     SpatialNav.pausado = false;
     this.escolhendo = false;
     this.element.querySelector('.tv-painel-titulo')!.textContent = 'Canais';
@@ -136,7 +143,12 @@ export class ChannelDrawer {
     this.topo = 0;
   }
 
-  private desenhar() {
+  private desenharChips() {
+    // Mover o foco entre canais da mesma seção não altera os chips. Evita
+    // substituir todos e forçar layout via offsetLeft em cada seta.
+    const chave = this.secao + this.area;
+    if (Platform.altoDesempenhoTizen && chave === this.chipsAtivos) return;
+    this.chipsAtivos = chave;
     this.contaEl.textContent = String(this.filtrados.length);
     this.totalEl.textContent = String(this.todos.length);
 
@@ -151,6 +163,10 @@ export class ChannelDrawer {
     const chip = this.chipsEl.querySelector<HTMLElement>(`#pc-chip-${this.secao}`);
     const fim = chip ? chip.offsetLeft + chip.offsetWidth : 0;
     this.chipsEl.style.transform = `translateX(${Math.min(0, 760 - fim)}px)`;
+  }
+
+  private desenhar() {
+    this.desenharChips();
 
     if (this.foco < this.topo) this.topo = this.foco;
     if (this.foco >= this.topo + LINHAS) this.topo = this.foco - LINHAS + 1;

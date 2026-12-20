@@ -9,6 +9,7 @@ import { painelFechouHa } from '../components/Escolha';
 import { MODOS_TELA, aplicarModoTela, guardarModoTela, limparModoTela, modoTelaAtual } from '../core/ModoTela';
 import { resolverDinamica } from '../core/Dinamica';
 import { State } from '../core/State';
+import { Platform } from '../core/Platform';
 import { noAr } from '../../../src/services/uso';
 import { ehAssistido, marcarAssistido, somarTempo } from '../../../src/services/assistidos';
 import { estiloAtual } from '../../../src/plataforma/legendaEstilo';
@@ -113,6 +114,8 @@ export class PlayerScreen {
   private batidas = 0;
   private tempoAGravar = 0;
   private entrada = 0;
+  private retomarFonte = 0;
+  private relogiosSuspensos = false;
   private nextEpisodeOverlay: HTMLElement;
   private countdownTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -125,6 +128,7 @@ export class PlayerScreen {
   private currentExtSubIndex = -1;
   private currentSubCues: SubCue[] = [];
   private subTimer: ReturnType<typeof setTimeout> | undefined;
+  private pedidoLegenda?: AbortController;
   private subOverlayEl: HTMLElement;
   /** O texto da fala: o fundo (caixa) vai nele, abraçando só as letras. */
   private subTextoEl: HTMLElement;
@@ -189,7 +193,22 @@ export class PlayerScreen {
     });
     State.on('player-fim', () => this.aoTerminar());
     // App indo para segundo plano (botão Home da TV): guarda onde parou.
-    State.on('app-oculto', () => { if (State.currentScreen === 'player') this.gravarAgora(); });
+    State.on('app-oculto', () => {
+      if (State.currentScreen !== 'player') return;
+      this.gravarAgora();
+      if (Platform.isTizen && this.saveProgressTimer !== undefined) {
+        this.relogiosSuspensos = true;
+        clearInterval(this.saveProgressTimer);
+        this.saveProgressTimer = undefined;
+        clearInterval(this.subTimer);
+      }
+    });
+    if (Platform.isTizen) State.on('app-visivel', () => {
+      if (!this.relogiosSuspensos || State.currentScreen !== 'player') return;
+      this.relogiosSuspensos = false;
+      this.startProgressTracker();
+      if (this.currentExtSubIndex >= 0) this.acompanharLegenda();
+    });
   }
 
   getElement(): HTMLElement {
@@ -197,6 +216,22 @@ export class PlayerScreen {
   }
 
   async enter() {
+    if (Platform.isTizen) {
+      // Também passamos aqui ao trocar de episódio/fonte sem sair da tela.
+      // Nenhum timer ou download da entrada anterior deve controlar a nova.
+      if (this.saveProgressTimer !== undefined || this.relogiosSuspensos) this.player.stop();
+      this.relogiosSuspensos = false;
+      this.esquecerBusca();
+      this.clearExternalSubtitles();
+      this.externalSubtitles = [];
+      this.activeSources = [];
+      this.activeSourceOptions = [];
+      State.faixasAudio = [];
+      State.faixasLegenda = [];
+      this.faixaAudio = 0;
+      this.hideNextEpisodePrompt();
+      this.osd.updateProgress(0, 0);
+    }
     // Enquanto o próximo vídeo carrega, o relógio de progresso fica parado. Ele
     // lia a posição do vídeo ANTERIOR (ainda na tela) e gravava como se fosse do
     // episódio novo: o episódio seguinte abria no minuto do anterior, e o
@@ -227,6 +262,7 @@ export class PlayerScreen {
       }
       if (!vod.seasons || vod.seasons.length === 0) {
         await Api.resolveSeriesEpisodes(vod);
+        if (Platform.isTizen && !atual()) return;
         if ((!vod.seasons || vod.seasons.length === 0) && Addons.hasEnabled()) {
           await Addons.resolveSeriesEpisodes(vod);
         }
@@ -241,15 +277,18 @@ export class PlayerScreen {
       if (season && ep && (rawEpSources.length === 0 || Addons.hasStreamAddons())) {
         addonOpts = await Addons.resolveMediaStreams(vod, season.seasonNumber, ep.episodeNumber).catch(() => []);
       }
+      if (Platform.isTizen && !atual()) return;
       this.buildActiveSources(rawEpSources, addonOpts);
     } else {
       this.preferredBingeGroup = undefined;
       if (!vod.sources || vod.sources.length === 0) {
         await Api.resolveMovieSources(vod);
+        if (Platform.isTizen && !atual()) return;
       }
       let addonOpts = vod.addonStreams || [];
       if (Addons.hasStreamAddons() && addonOpts.length === 0) {
         addonOpts = await Addons.resolveMediaStreams(vod).catch(() => []);
+        if (Platform.isTizen && !atual()) return;
         vod.addonStreams = addonOpts;
       }
       this.buildActiveSources(vod.sources || [], addonOpts);
@@ -319,6 +358,7 @@ export class PlayerScreen {
       this.osd.setInfo(title, 'Resolvendo torrent no Debrid...');
       try {
         streamUrl = await Addons.resolvePendingStreamUrl(pedida, chosenOpt || undefined);
+        if (Platform.isTizen && !atual()) return;
         this.activeSources[chosenIdx] = streamUrl;
         if (chosenOpt) {
           chosenOpt.url = streamUrl;
@@ -357,12 +397,12 @@ export class PlayerScreen {
       chosenOpt?.subtitles
     )
       .then((subs) => {
-        if (State.currentScreen === 'player' && this.tituloAtual === title) {
+        if ((Platform.isTizen ? atual() : State.currentScreen === 'player') && this.tituloAtual === title) {
           this.externalSubtitles = subs;
           this.buscandoLegendas = false;
         }
       })
-      .catch(() => { if (this.tituloAtual === title) this.buscandoLegendas = false; });
+      .catch(() => { if ((!Platform.isTizen || atual()) && this.tituloAtual === title) this.buscandoLegendas = false; });
 
     try {
       LogoCarregando.mostrar((vod as { poster?: string; logo?: string }).poster || (vod as { logo?: string }).logo);
@@ -385,7 +425,10 @@ export class PlayerScreen {
         (saved?.season === tNum && saved?.episode === eNum) ||
         // Gravado antes da 3.3.10 (pela posição na lista).
         (saved?.season === State.currentSeasonIndex + 1 && saved?.episode === State.currentEpisodeIndex + 1);
-      if (saved && mesmoEpisodio && saved.position > 30 && (!saved.duration || saved.position / saved.duration < 0.95)) {
+      if (Platform.isTizen && this.retomarFonte > 0) {
+        this.player.seek(this.retomarFonte);
+        this.retomarFonte = 0;
+      } else if (saved && mesmoEpisodio && saved.position > 30 && (!saved.duration || saved.position / saved.duration < 0.95)) {
         console.info(`[PlayerScreen] Retomando reprodução em ${saved.position}s`);
         this.player.seek(saved.position);
       }
@@ -415,6 +458,15 @@ export class PlayerScreen {
     this.saveProgressTimer = undefined;
     this.saveCurrentProgress();
     this.player.stop();
+    if (Platform.isTizen) {
+      this.falhas = this.retomarFonte = 0;
+      this.relogiosSuspensos = false;
+      this.activeSources = [];
+      this.activeSourceOptions = [];
+      this.externalSubtitles = [];
+      State.faixasAudio = [];
+      State.faixasLegenda = [];
+    }
     const v = document.getElementById('tv-video') as HTMLVideoElement | null;
     limparModoTela(v);
     if (v) v.playbackRate = 1;
@@ -445,6 +497,8 @@ export class PlayerScreen {
   }
 
   private clearExternalSubtitles() {
+    this.pedidoLegenda?.abort();
+    this.pedidoLegenda = undefined;
     clearInterval(this.subTimer);
     this.subTimer = undefined;
     this.currentSubCues = [];
@@ -456,31 +510,48 @@ export class PlayerScreen {
     const sub = this.externalSubtitles[idx];
     if (!sub) return;
     this.clearExternalSubtitles();
+    const pedido = Platform.isTizen ? new AbortController() : undefined;
+    this.pedidoLegenda = pedido;
     try {
-      const res = await fetch(sub.url);
+      const res = await fetch(sub.url, pedido && typeof AbortSignal !== 'undefined' ? { signal: pedido.signal } : undefined);
       if (!res.ok) return;
       const text = await res.text();
+      if (pedido && pedido !== this.pedidoLegenda) return;
       this.currentSubCues = parseSubtitleCues(text);
       this.currentExtSubIndex = idx;
       this.player.setSubtitleTrack(-1);
-      this.subTimer = setInterval(() => {
-        const now = this.player.getCurrentTime();
-        let activeText = '';
-        for (let i = 0; i < this.currentSubCues.length; i++) {
-          const cue = this.currentSubCues[i];
-          if (now >= cue.start && now <= cue.end) {
-            activeText = cue.text;
-            break;
-          }
-        }
-        if (this.subTextoEl.textContent !== activeText) {
-          this.subTextoEl.textContent = activeText;
-          this.subTextoEl.style.display = activeText ? '' : 'none';
-        }
-      }, 250);
+      if (!this.relogiosSuspensos) this.acompanharLegenda();
     } catch {
       /* falha ao baixar legenda externa */
+    } finally {
+      if (this.pedidoLegenda === pedido) this.pedidoLegenda = undefined;
     }
+  }
+
+  private acompanharLegenda() {
+    let inicio = 0, anterior = -1;
+    const ordenada = Platform.isTizen && this.currentSubCues.every((c, i, lista) => !i || c.start >= lista[i - 1].start);
+    this.subTimer = setInterval(() => {
+      const now = this.player.getCurrentTime();
+      // Na ordem normal de SRT/VTT só se avança até a próxima fala. Ao
+      // rebobinar, recomeça. Arquivo fora de ordem mantém a busca completa.
+      if (ordenada) {
+        if (now === anterior) return;
+        if (now < anterior) inicio = 0;
+        anterior = now;
+        while (inicio < this.currentSubCues.length && this.currentSubCues[inicio].end < now) inicio++;
+      }
+      let activeText = '';
+      for (let i = inicio; i < this.currentSubCues.length; i++) {
+        const cue = this.currentSubCues[i];
+        if (ordenada && cue.start > now) break;
+        if (now >= cue.start && now <= cue.end) { activeText = cue.text; break; }
+      }
+      if (this.subTextoEl.textContent !== activeText) {
+        this.subTextoEl.textContent = activeText;
+        this.subTextoEl.style.display = activeText ? '' : 'none';
+      }
+    }, 250);
   }
 
   /** Fontes que já falharam neste título; esgotadas, para de rodar em círculo. */
@@ -492,6 +563,16 @@ export class PlayerScreen {
   private tituloAtual = '';
 
   private failoverNextSource() {
+    if (Platform.isTizen) {
+      this.guardarPontoDaFonte();
+      this.entrada++;
+      clearInterval(this.saveProgressTimer);
+      this.saveProgressTimer = undefined;
+      this.relogiosSuspensos = false;
+      this.clearExternalSubtitles();
+      LogoCarregando.esconder();
+      this.esquecerBusca();
+    }
     this.falhas++;
     if (this.falhas >= this.activeSources.length) {
       this.osd.setInfo(this.tituloAtual, 'Nenhuma fonte deste título abriu agora. Tente de novo mais tarde.');
@@ -499,12 +580,22 @@ export class PlayerScreen {
       return;
     }
     State.currentVariantIndex = (State.currentVariantIndex + 1) % this.activeSources.length;
+    if (Platform.isTizen) this.userPickedVariantExplicitly = true;
     this.enter();
+  }
+
+  private guardarPontoDaFonte() {
+    if (this.saveProgressTimer === undefined) return;
+    this.gravarAgora();
+    if (this.currentTime > 0) this.retomarFonte = this.currentTime;
   }
 
   private startProgressTracker() {
     clearInterval(this.saveProgressTimer);
+    if (Platform.isTizen && document.hidden) { this.relogiosSuspensos = true; return; }
+    const pularNoTizen = Platform.isTizen && Storage.getPrefs().pularAutomatico;
     this.saveProgressTimer = setInterval(() => {
+      if (Platform.isTizen && !this.isPlaying && this.alvoDaBusca === null) return;
       this.currentTime = this.posicaoAtual();
       this.duration = this.player.getDuration();
       this.osd.updateProgress(this.currentTime, this.duration);
@@ -515,8 +606,8 @@ export class PlayerScreen {
       if (++this.batidas % 5 === 0) this.saveCurrentProgress();
 
       // Pular abertura automático se configurado nas preferências
-      const prefs = Storage.getPrefs();
-      if (prefs.pularAutomatico && !this.aberturaPulada && this.currentTime >= 15 && this.currentTime <= 25) {
+      const pular = Platform.isTizen ? pularNoTizen : Storage.getPrefs().pularAutomatico;
+      if (pular && !this.aberturaPulada && this.currentTime >= 15 && this.currentTime <= 25) {
         // Pula os primeiros 85 segundos se for início padrão de abertura
         console.info('[PlayerScreen] Auto-skip de abertura acionado');
         this.seekDelta(85);
@@ -889,6 +980,10 @@ export class PlayerScreen {
         : { url, label: `Fonte ${idx + 1}`, quality: 'HD' };
     });
     this.sourceModal.open(title, modalOptions, State.currentVariantIndex, (idx) => {
+      if (Platform.isTizen) {
+        this.guardarPontoDaFonte();
+        this.falhas = 0;
+      }
       this.userPickedVariantExplicitly = true;
       this.preferredBingeGroup = this.activeSourceOptions[idx]?.bingeGroup;
       State.currentVariantIndex = idx;
@@ -897,6 +992,7 @@ export class PlayerScreen {
   }
 
   switchEpisode(epIdx: number) {
+    if (Platform.isTizen) this.retomarFonte = 0;
     // O tempo do episódio anterior não pode ser salvo como se fosse deste.
     this.esquecerBusca();
     this.currentTime = 0;
@@ -917,6 +1013,7 @@ export class PlayerScreen {
     if (btn) SpatialNav.focus(btn);
 
     this.countdownTimer = setInterval(() => {
+      if (Platform.isTizen && document.hidden) return;
       timeLeft--;
       if (countdownEl) countdownEl.textContent = `Iniciando em ${timeLeft} segundos...`;
       if (timeLeft <= 0) {
@@ -994,6 +1091,7 @@ export class PlayerScreen {
   }
 
   private playNextEpisode() {
+    if (Platform.isTizen) this.retomarFonte = 0;
     const temporadas = State.currentVOD?.seasons || [];
     const t = temporadas[State.currentSeasonIndex];
     if (t && State.currentEpisodeIndex + 1 >= t.episodes.length && State.currentSeasonIndex + 1 < temporadas.length) {

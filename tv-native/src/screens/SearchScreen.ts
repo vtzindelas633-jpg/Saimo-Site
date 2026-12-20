@@ -5,6 +5,7 @@
  */
 
 import { State } from '../core/State';
+import { Platform } from '../core/Platform';
 import { Api, VODItem, Channel } from '../core/Api';
 import { Addons } from '../core/Addons';
 import { VirtualKeyboard } from '../components/VirtualKeyboard';
@@ -149,6 +150,7 @@ export class SearchScreen {
     this.montarIndice();
     Api.fetchFichas().then((v) => {
       State.vodItems = v;
+      if (Platform.isTizen && State.currentScreen !== 'search') return;
       this.montarIndice();
       if (this.currentQuery.trim()) this.performSearch();
     }).catch(() => {});
@@ -159,6 +161,25 @@ export class SearchScreen {
 
   leave() {
     this.element.classList.add('hidden');
+    if (Platform.isTizen) {
+      clearTimeout(this.debounceTimer);
+      clearTimeout(this.pessoasTimer);
+      this.searchGen++;
+      this.pessoasGen++;
+    }
+    if (Platform.altoDesempenhoTizen) {
+      // O índice já é reconstruído na entrada. Solta as palavras, os mapas
+      // e as imagens ao sair, mantendo o texto digitado e as buscas recentes.
+      this.indice = [];
+      this.indicePorTmdb = {};
+      this.canaisN = -1;
+      this.canaisIdx = [];
+      this.chaveCanais = this.chaveVod = '';
+      for (const rail of [this.channelsRail, this.vodRail, this.pessoasRail, this.recentesRail]) {
+        rail.setCards([]);
+        rail.getElement().style.display = 'none';
+      }
+    }
   }
 
   private appendChar(char: string) {
@@ -236,6 +257,7 @@ export class SearchScreen {
     if (q.length < 4) { this.pessoasRail.getElement().style.display = 'none'; return; }
     this.pessoasTimer = setTimeout(() => {
       buscarPessoas(q).then((pessoas) => {
+        if (Platform.isTizen && gen !== this.pessoasGen) return [];
         const ids = pessoas.filter((p) => p.area === 'Atuação' || p.area === 'Direção').slice(0, 2);
         return Promise.all(ids.map((p) => creditosDe(p.id)));
       }).then((listas) => {

@@ -5,6 +5,7 @@
 
 import { ChannelVariant } from '../core/Api';
 import { SpatialNav } from '../core/SpatialNav';
+import { Platform } from '../core/Platform';
 import { marcarFechamentoDePainel } from './Escolha';
 
 export interface SourceModalOption {
@@ -84,8 +85,9 @@ export class SourceModal {
         `;
 
         btn.addEventListener('click', () => {
+          const selecionar = this.onSelectVariant;
           this.close();
-          this.onSelectVariant?.(idx);
+          selecionar?.(idx);
         });
 
         this.listEl.appendChild(btn);
@@ -102,6 +104,11 @@ export class SourceModal {
 
   close() {
     if (this.isOpen()) marcarFechamentoDePainel();
+    if (Platform.isTizen) {
+      if (this.element.contains(SpatialNav.getCurrent())) SpatialNav.limpar();
+      this.onSelectVariant = undefined;
+      this.listEl.textContent = '';
+    }
     this.element.classList.add('hidden');
     SpatialNav.setTrap(null);
     if (document.querySelector('.tv-painel-canais:not(.hidden)')) {

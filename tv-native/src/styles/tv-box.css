@@ -173,6 +173,17 @@ body, html {
 
 html.video-ativo, body.video-ativo { background: #000 !important; }
 html.tizen.video-ativo, html.tizen.video-ativo body { background: transparent !important; }
+/* Em reprodução, evita trabalho de composição sobre o plano de vídeo nativo.
+   A rolagem suave sobrevive ao reset de transition/animation no começo do arquivo. */
+html.tizen.video-ativo.tizen-alto-desempenho *,
+html.tizen.tizen-sem-animacoes *,
+html.tizen.tizen-sem-animacoes *::before,
+html.tizen.tizen-sem-animacoes *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+html.tizen.tizen-alto-desempenho .tv-rail-items { scroll-behavior: auto; }
 html.tizen.tizen-mse-ativo, html.tizen.tizen-mse-ativo body, html.tizen.tizen-mse-ativo .tv-video-container { background: #000 !important; }
 .tv-screen { background: none; }
 .tv-screen.tv-ficha-screen { background: #070709; }

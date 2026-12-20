@@ -5,6 +5,8 @@ import { Platform } from './Platform';
 
 const lerCifrado = criarCofre(() => {
   const app = Platform.isTizen ? CHAVES_LISTAS.tizen : CHAVES_LISTAS.webos;
+  // A montagem pública de teste já sabe que só pode abrir listas comuns.
+  if (Platform.isTizen && app.id === 'sem-chave') return null;
   return { id: app.id, chave: chaveDoApp(app) };
 });
 

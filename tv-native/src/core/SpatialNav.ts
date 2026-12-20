@@ -4,6 +4,9 @@
  * centraliza a rolagem de trilhos e gerencia armadilhas de foco (modais/gavetas).
  */
 
+import { Platform } from './Platform';
+import { State } from './State';
+
 export interface NavRect {
   x: number;
   y: number;
@@ -69,6 +72,7 @@ export class SpatialNav {
 
   static focus(el: HTMLElement | null, scrollIntoView = true) {
     if (!el || el === this.currentElement) return;
+    if (Platform.isTizen && (!document.body.contains(el) || el.closest('.hidden'))) return;
 
     // Campo de texto com o teclado da TV aberto: ao ir para outro elemento ele é
     // solto (blur). Sem isto o teclado seguia preso ao primeiro campo, e o que se
@@ -100,7 +104,14 @@ export class SpatialNav {
     // Painel com teclas próprias aberto: só o menu do topo continua aqui.
     if (this.pausado && !this.noMenu()) return false;
     // Na tela do player de filmes/séries (sem modal ativo), o próprio PlayerScreen controla o foco (barra vs botões).
-    if (!this.trapContainer && document.querySelector('#screen-player:not(.hidden)')) return false;
+    // Em tela cheia quem trata as setas e o OK é a própria reprodução. Também
+    // impede que o OK clique de novo no cartão que abriu o vídeo.
+    if (!this.trapContainer) {
+      if (Platform.isTizen) {
+        const tela = State.currentScreen;
+        if (tela === 'player' || tela === 'novelinha' || (tela === 'live' && !this.noMenu())) return false;
+      } else if (document.querySelector('#screen-player:not(.hidden)')) return false;
+    }
     const key = e.keyCode;
 
     // Digitando num campo: "Concluído"/OK do teclado da TV (13, 65376) fecha o teclado e desce
@@ -154,7 +165,9 @@ export class SpatialNav {
       const atual = this.currentElement;
       if (atual) {
         e.preventDefault();
-        e.stopPropagation();
+        // Não deixar o mesmo OK pausar o vídeo que ele acabou de abrir.
+        if (Platform.isTizen) e.stopImmediatePropagation();
+        else e.stopPropagation();
         // O clique pode trocar de tela e limpar o foco: usa a referência guardada.
         atual.click();
         atual.dispatchEvent(new CustomEvent('nav-select'));

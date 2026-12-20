@@ -5,6 +5,7 @@
  */
 
 import { State } from '../core/State';
+import { Platform } from '../core/Platform';
 import { Storage } from '../core/Storage';
 import { nomeDoPais } from '../../../src/services/infoDosTitulos';
 import { Api, VODItem, DestaqueFila, Novelinha } from '../core/Api';
@@ -173,6 +174,7 @@ export class OnDemandScreen {
   }
 
   private abrirEscolha(titulo: string, botao: string, opcoes: { rotulo: string; marcada: boolean; aplicar: () => void }[]) {
+    if (Platform.isTizen && State.currentScreen !== 'ondemand') return;
     const lista: OpcaoEscolha[] = opcoes.map((o) => ({
       rotulo: o.rotulo,
       marcada: o.marcada,
@@ -442,6 +444,15 @@ export class OnDemandScreen {
 
   leave() {
     this.element.classList.add('hidden');
+    if (Platform.isTizen) {
+      this.geracao++;
+      this.heroBanner.liberarFundo();
+      if (this.escolha.aberta()) this.escolha.fechar();
+    }
+    if (Platform.altoDesempenhoTizen) {
+      this.railsContainer.textContent = '';
+      this.dynamicRails = [];
+    }
   }
 
   private listaMudou() {
@@ -549,6 +560,7 @@ export class OnDemandScreen {
   }
 
   private filterAndPopulateRails() {
+    if (Platform.isTizen && this.element.classList.contains('hidden')) return;
     if (this.filtrando()) {
       this.mostrarResultados();
       return;
