@@ -1,0 +1,50 @@
+name: Samsung Tizen 5.5
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, samsung-tu8000]
+    paths:
+      - 'tv-native/**'
+      - 'tv/tizen/**'
+      - 'scripts/montar_tv.sh'
+      - 'scripts/tv_es5.mjs'
+      - 'scripts/chaves_site.mjs'
+      - 'src/**'
+      - 'package.json'
+      - '.github/workflows/samsung-tizen.yml'
+permissions:
+  contents: read
+jobs:
+  samsung:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: tv-native/package-lock.json
+      - name: Instalar ferramentas de TV e de transpilação
+        run: |
+          npm ci --prefix tv-native --ignore-scripts --no-audit --no-fund
+          # O lock da raiz diverge do package.json. Resolver só as ferramentas usadas pela TV.
+          npm install --prefix "$RUNNER_TEMP/ferramentas" --no-save --ignore-scripts --no-audit --no-fund \
+            @babel/core@8.0.7 @babel/preset-env@8.0.7 acorn@8.19.0 react@19.3.0
+          ln -s "$RUNNER_TEMP/ferramentas/node_modules" node_modules
+      - name: Montar Samsung sem certificados ou chaves privadas
+        run: bash scripts/montar_tv.sh --samsung
+      - name: Verificar tipos, reprodução e pacote
+        working-directory: tv-native
+        run: |
+          node_modules/.bin/tsc --noEmit --lib ES2019,DOM,DOM.Iterable
+          node --test tests/*.mjs
+          python3 tests/verificar_wgt.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SaimoTV-Samsung
+          path: build/tv/SaimoTV-Samsung.wgt
+          if-no-files-found: error
+          compression-level: 0
