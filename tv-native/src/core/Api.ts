@@ -11,6 +11,8 @@ import { canaisDosAddons } from '../../../src/utils/addonCanais';
 
 import { Storage } from './Storage';
 import { Platform } from './Platform';
+import { State } from './State';
+import { idAtivo } from '../../../src/perfis/perfis';
 import { MinhasListas } from './MinhasListas';
 import { ListaVod } from './ListaVod';
 import { LOJA } from '../loja';
@@ -270,6 +272,7 @@ export class Api {
   }
 
   static getCachedChannelsSync(): Channel[] {
+    if (Platform.isTizen) this.conferirContextoCanais();
     if (this.channelsCache.length > 0) return this.channelsCache;
     const cached = Storage.getCachedChannels();
     if (cached && cached.length > 0) {
@@ -291,18 +294,49 @@ export class Api {
   }
 
   private static pedidoCanais?: Promise<Channel[]>;
+  private static geracaoCanais = 0;
+  private static contextoCanais = '';
 
-  static async fetchChannels(forceRefresh = false): Promise<Channel[]> {
+  /** A leitura local pode atualizar a data de uma lista. Só a identidade e o
+   * endereço das fontes ativas, o perfil e o desbloqueio afetam a seleção. */
+  private static conferirContextoCanais() {
+    const contexto = JSON.stringify([
+      idAtivo(), State.unlockedExtras, this.enderecoSaimo('canais'),
+      MinhasListas.listas().filter(l => l.ativa).map(l => [l.id, l.link]),
+      Addons.enabledList().map(a => a.id),
+    ]);
+    if (contexto === this.contextoCanais) return;
+    this.contextoCanais = contexto;
+    this.geracaoCanais++;
+    this.pedidoCanais = undefined;
+    this.channelsCache = this.semEditadas = this.canaisAntesDosRegionais = [];
+    this.channelsFetchedAt = 0;
+  }
+
+  static fetchChannels(forceRefresh = false): Promise<Channel[]> {
     if (!Platform.isTizen) return this.carregarCanais(forceRefresh);
+    this.conferirContextoCanais();
     // Trocar de tela antes de o catálogo chegar não inicia outro download.
     // Alterações de listas usam forceRefresh e sempre iniciam uma nova leitura.
     if (!forceRefresh && this.pedidoCanais) return this.pedidoCanais;
-    const pedido = this.pedidoCanais = this.carregarCanais(forceRefresh);
-    try { return await pedido; }
-    finally { if (this.pedidoCanais === pedido) this.pedidoCanais = undefined; }
+    const vez = ++this.geracaoCanais;
+    // Os consumidores antigos também recebem o resultado atual. Assim eles
+    // não repõem em State.channels a lista que acabamos de substituir.
+    const pedido = this.carregarCanais(forceRefresh, vez).then(canais =>
+      vez === this.geracaoCanais ? canais : this.pedidoCanais || this.channelsCache
+    );
+    this.pedidoCanais = pedido;
+    const limpar = () => { if (this.pedidoCanais === pedido) this.pedidoCanais = undefined; };
+    pedido.then(limpar, limpar);
+    return pedido;
   }
 
-  private static async carregarCanais(forceRefresh: boolean): Promise<Channel[]> {
+  private static async carregarCanais(forceRefresh: boolean, vez?: number): Promise<Channel[]> {
+    const obsoleto = () => {
+      if (vez === undefined) return false;
+      if (vez === this.geracaoCanais) this.conferirContextoCanais();
+      return vez !== this.geracaoCanais;
+    };
     const netFresh = this.channelsFetchedAt > 0 && Date.now() - this.channelsFetchedAt < 5 * 60 * 1000;
     if (!forceRefresh && netFresh && this.channelsCache.length > 0) {
       return this.channelsCache;
@@ -317,7 +351,9 @@ export class Api {
     // Sem endereço do Saimo: os canais são só os das listas da própria pessoa.
     if (!this.enderecoSaimo('canais')) {
       const minhas = await MinhasListas.canais().catch(() => []);
+      if (vez !== undefined && vez !== this.geracaoCanais) return [];
       const todos = minhas.concat(await this.canaisDeAddon(new Set(minhas.map((c) => c.name))));
+      if (obsoleto()) return [];
       todos.forEach((c, i) => { c.number = i + 1; });
       this.channelsCache = this.soOQueATvAbre(todos);
       this.channelsFetchedAt = Date.now();
@@ -329,12 +365,15 @@ export class Api {
       const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const text = await res.text();
+      if (vez !== undefined && vez !== this.geracaoCanais) return [];
       const parsed = this.parseChannels(text);
       if (parsed.length > 0) {
-        Storage.setCachedChannels(parsed);
+        if (!Platform.isTizen) Storage.setCachedChannels(parsed);
         const minhas = await MinhasListas.canais().catch(() => []);
         const juntos = parsed.concat(minhas);
         const extras = await this.canaisDeAddon(new Set(juntos.map((c) => c.name)));
+        if (obsoleto()) return [];
+        if (Platform.isTizen) Storage.setCachedChannels(parsed);
         let n = parsed.length;
         minhas.concat(extras).forEach((c) => { c.number = ++n; });
         this.channelsCache = this.soOQueATvAbre(juntos.concat(extras));

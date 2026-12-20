@@ -23,6 +23,7 @@ interface SessaoTizen {
   velocidade: number;
   pausado: boolean;
   reserva: number;
+  baixaLatencia: boolean;
   aoUsarVideo: () => void;
   aoFalhar: (erro: string, transitorio: boolean) => void;
 }
@@ -121,7 +122,7 @@ export class HlsPlayer implements TVPlayerInstance {
       let retries = 0;
       const hls = new Hls({
         enableWorker: false, // Em TVs antigas web workers podem causar overhead de memória
-        lowLatencyMode: Boolean(source.isLive),
+        lowLatencyMode: Boolean(source.isLive) && (!this.tizen || this.tizen.baixaLatencia),
         backBufferLength: source.isLive ? 15 : 60,
         maxBufferSize: 30 * 1000 * 1000,
         maxBufferLength: 20,

@@ -175,6 +175,13 @@ export class Storage {
       const current = this.getPrefs();
       const updated = { ...current, ...prefs };
       localStorage.setItem(this.PREFS_KEY, JSON.stringify(updated));
+      // Só invalida a cópia temporária quando o endereço efetivamente muda.
+      if (Platform.isTizen && updated.urlCanais !== current.urlCanais) {
+        localStorage.removeItem(this.CACHED_CHANNELS_KEY);
+      }
+      if (Platform.isTizen && updated.urlFilmes !== current.urlFilmes) {
+        localStorage.removeItem(this.CACHED_DESTAQUES_KEY);
+      }
     } catch { /* melhor esforço: segue sem */ }
   }
 

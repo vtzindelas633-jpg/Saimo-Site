@@ -14,6 +14,7 @@ type Motor = 'avplay' | 'hls';
 const INTERVALOS = [1000, 3000];
 // O timeout padrão do AVPlay é 20 s. Dá margem ao firmware antes de intervir.
 const PRAZO_SEM_AVANCO = 30000;
+const PRAZO_RELOGIO_ANTIGO = 8000;
 
 export class TizenAVPlayer implements TVPlayerInstance {
   private rect = [0, 0, 1920, 1080];
@@ -37,6 +38,7 @@ export class TizenAVPlayer implements TVPlayerInstance {
   private reconexao: ReturnType<typeof setTimeout> | undefined;
   private vigia: ReturnType<typeof setInterval> | undefined;
   private ultimoAvanco = 0;
+  private validarPosicaoAte = 0;
   private buscando = false;
   private destino: number | null = null;
   private audio: number | null = null;
@@ -144,6 +146,7 @@ export class TizenAVPlayer implements TVPlayerInstance {
     if (!this.backend || this.currentSource?.isLive || this.pausado || this.suspenso || this.terminou) return;
     const gen = this.playGen;
     this.ultimoAvanco = Date.now();
+    if (this.currentPosition > 0) this.validarPosicaoAte = this.ultimoAvanco + PRAZO_RELOGIO_ANTIGO;
     this.vigia = setInterval(() => {
       if (this.playGen !== gen || Date.now() - this.ultimoAvanco < PRAZO_SEM_AVANCO) return;
       if (this.isPrepared && !this.buscando) {
@@ -158,8 +161,13 @@ export class TizenAVPlayer implements TVPlayerInstance {
   }
 
   private atualizar(pos: number, duracao: number) {
-    if (!Number.isFinite(pos) || pos < 0 || this.buscando || this.suspenso || this.terminou) return;
-    if (pos > this.currentPosition) this.ultimoAvanco = Date.now();
+    if (!Number.isFinite(pos) || pos < 0 || this.buscando || this.pausado || this.suspenso || this.terminou) return;
+    const agora = Date.now();
+    // O mesmo listener ainda pode receber o relógio antigo depois do callback de seekTo.
+    // Mesma margem da PlayerScreen para o quadro-chave, sem filtrar saltos ao vivo.
+    if (this.validarPosicaoAte > agora && !this.currentSource?.isLive &&
+        ((pos === 0 && this.currentPosition > 0) || Math.abs(pos - this.currentPosition) > 6)) return;
+    if (pos > this.currentPosition) this.ultimoAvanco = agora;
     this.currentPosition = pos;
     if (duracao > 0 && Number.isFinite(duracao)) this.currentDuration = duracao;
     this.events.onTimeUpdate?.(pos, this.currentDuration);
@@ -195,6 +203,7 @@ export class TizenAVPlayer implements TVPlayerInstance {
       onError: () => this.falhar(gen, 'Falha ao reproduzir vídeo', false),
     }, {
       inicio: source.isLive ? 0 : this.currentPosition,
+      baixaLatencia: this.prefs.zeroDelay !== 'off',
       velocidade: this.velocidade, pausado: this.pausado, reserva,
       aoFalhar: (erro, transitorio) => this.falhar(gen, erro, transitorio),
       aoUsarVideo: () => {
@@ -336,6 +345,7 @@ export class TizenAVPlayer implements TVPlayerInstance {
           this.falhar(gen, 'Falha na busca');
           return;
         }
+        if (ok) this.validarPosicaoAte = Date.now() + PRAZO_RELOGIO_ANTIGO;
         if (this.destino === ms / 1000) this.destino = null;
         this.executarBusca();
       };
@@ -429,6 +439,7 @@ export class TizenAVPlayer implements TVPlayerInstance {
       return;
     }
     if (this.isPrepared) {
+      this.validarPosicaoAte = Date.now() + PRAZO_RELOGIO_ANTIGO;
       try { this.avplay.restore(); }
       catch {
         this.liberar();
@@ -474,6 +485,7 @@ export class TizenAVPlayer implements TVPlayerInstance {
     if (this.terminou) { this.terminou = false; this.vigiar(); }
     this.currentPosition = this.limitar(seconds);
     this.ultimoAvanco = Date.now();
+    this.validarPosicaoAte = this.ultimoAvanco + PRAZO_RELOGIO_ANTIGO;
     if (this.fallbackHls) this.fallbackHls.seek(this.currentPosition);
     else if (this.backend === 'avplay') {
       this.destino = this.currentPosition;
@@ -488,6 +500,7 @@ export class TizenAVPlayer implements TVPlayerInstance {
     this.triedAvplay = this.triedHls = false;
     this.audio = this.legenda = null;
     this.velocidade = 1;
+    this.validarPosicaoAte = 0;
     this.currentPosition = this.currentDuration = this.tentativas = 0;
     diagnosticoTizen(null);
   }

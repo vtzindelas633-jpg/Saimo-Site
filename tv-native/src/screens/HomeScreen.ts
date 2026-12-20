@@ -150,7 +150,9 @@ export class HomeScreen {
     ]).then(([channels, destaques]) => {
       if (Platform.isTizen && this.element.classList.contains('hidden')) return;
       if (channels && channels.length > 0) {
-        State.channels = channels;
+        // No Tizen já publicamos o resultado ao terminar a leitura dos canais.
+        // Enquanto os destaques carregavam, uma nova lista pode ter chegado.
+        if (!Platform.isTizen) State.channels = channels;
         this.renderLiveRailSync();
       }
       if (destaques && destaques.length > 0) {

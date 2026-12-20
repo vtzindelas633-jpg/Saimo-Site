@@ -228,6 +228,8 @@ test('navegador mantém a configuração original e o controle direto da velocid
   assert.equal(motores.length, 0);
   assert.equal(hls[0].config.backBufferLength, 60);
   assert.equal(hls[0].config.maxMaxBufferLength, undefined);
+  await player.play({ url: 'https://exemplo.invalid/canal.m3u8', isLive: true });
+  assert.equal(hls[1].config.lowLatencyMode, true);
   assert.deepEqual(diagnostico, []);
 });
 
@@ -268,4 +270,56 @@ test('troca de título cancela prepare antigo e seleção de áudio espera a bus
   player.resume();
   assert.deepEqual(motores[1].faixas, [['AUDIO', 4]]);
   assert.deepEqual(falhas, []);
+});
+
+test('AVPlay ignora relógio antigo após seek, pausa, restore e reconexão', async t => {
+  const { player, motores, tempo, avplay } = simular(t);
+  await player.play(filme);
+  const primeiro = motores[0];
+  primeiro.pronto();
+  primeiro.listener.oncurrentplaytime(400000);
+  player.seek(100);
+  primeiro.buscas[0].ok();
+  primeiro.listener.oncurrentplaytime(400000);
+  assert.equal(player.getCurrentTime(), 100);
+  primeiro.listener.oncurrentplaytime(98500);
+  assert.equal(player.getCurrentTime(), 98.5);
+  player.pause();
+  tempo.tick(30000);
+  primeiro.listener.oncurrentplaytime(0);
+  assert.equal(player.getCurrentTime(), 98.5);
+  player.resume();
+  player.suspender();
+  tempo.tick(30000);
+  avplay.restore = () => { primeiro.estado = 'PLAYING'; primeiro.listener.oncurrentplaytime(0); };
+  player.retomar();
+  assert.equal(player.getCurrentTime(), 98.5);
+  primeiro.listener.onerror(queda);
+  tempo.tick(1000);
+  const segundo = motores[1];
+  segundo.pronto();
+  assert.equal(segundo.buscas[0].ms, 98500);
+  tempo.tick(10000);
+  segundo.buscas[0].ok();
+  segundo.listener.oncurrentplaytime(0);
+  assert.equal(player.getCurrentTime(), 98.5);
+  segundo.listener.oncurrentplaytime(99000);
+  assert.equal(player.getCurrentTime(), 99);
+  player.seek(0);
+  segundo.buscas[1].ok();
+  segundo.listener.oncurrentplaytime(0);
+  assert.equal(player.getCurrentTime(), 0);
+});
+
+test('baixa latência HLS segue Zero Delay ao vivo somente na Samsung', async t => {
+  const canal = { url: 'https://exemplo.invalid/canal.txt', isLive: true };
+  const prefs = { zeroDelay: 'off', zeroDelayVodTizen: true };
+  const { player, hls } = simular(t, prefs);
+  await player.play(canal);
+  assert.equal(hls[0].config.lowLatencyMode, false);
+  prefs.zeroDelay = 'agressivo';
+  await player.play(canal);
+  assert.equal(hls[1].config.lowLatencyMode, true);
+  await player.play({ ...canal, isLive: false });
+  assert.equal(hls[2].config.lowLatencyMode, false);
 });
