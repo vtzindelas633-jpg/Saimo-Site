@@ -30,6 +30,14 @@ class SaimoRenderersFactory(context: Context) : DefaultRenderersFactory(context)
 
     init {
         setEnableDecoderFallback(true)
+        if (BuildConfig.FLAVOR == "celular") {
+            // Mantém a seleção segura/tunelada do Media3 e a ordem entre equivalentes.
+            setMediaCodecSelector { mime, seguro, tunel ->
+                val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, seguro, tunel)
+                if (mime.startsWith("video/")) codecs.sortedByDescending { it.hardwareAccelerated }
+                else codecs
+            }
+        }
     }
 
     override fun buildAudioSink(

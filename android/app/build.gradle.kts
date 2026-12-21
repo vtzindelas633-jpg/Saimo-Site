@@ -146,6 +146,9 @@ android {
             dimension = "aparelho"
             externalNativeBuild { cmake { cFlags("-DSAIMO_APP_CELULAR") } }
             applicationId = "com.saimo.tv"
+            if (providers.gradleProperty("celularArm64").orNull == "true") {
+                ndk { abiFilters.add("arm64-v8a") }
+            }
             // A Proteção Automática da Google Play exige Android 7 (24) ou mais novo.
             minSdk = 24
             // Acima do 3.4.0 que foi para teste: o Android só troca por cima com versionCode maior.

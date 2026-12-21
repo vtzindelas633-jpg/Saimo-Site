@@ -13,7 +13,7 @@ internal data class PerfilBuffer(
     companion object {
         fun escolher(aoVivo: Boolean, perfil: String?, modo: String?, medida: Boolean,
                      modesto: Boolean, heapMiB: Int): PerfilBuffer {
-            val estavel = perfil == "stable" || (perfil == "auto" && medida)
+            val estavel = perfil == "stable" || (perfil == "auto" && medida && modo != "battery")
             val bateria = modo == "battery"
             val inicio = when {
                 modo == "performance" && !medida -> 1000
@@ -50,8 +50,11 @@ internal class ReproducaoCelular(context: Context) {
         val medida = runCatching {
             context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered
         }.getOrNull() ?: true
+        val modo = prefs.getString("mode", "auto")
+        val economia = modo == "auto" &&
+            context.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode == true
         val perfil = PerfilBuffer.escolher(
-            aoVivo, prefs.getString("buffer", "auto"), prefs.getString("mode", "auto"),
+            aoVivo, prefs.getString("buffer", "auto"), if (economia) "battery" else modo,
             medida, Aparelho.memoriaModesta, (Runtime.getRuntime().maxMemory() / 1048576L).toInt()
         )
         return DefaultLoadControl.Builder()

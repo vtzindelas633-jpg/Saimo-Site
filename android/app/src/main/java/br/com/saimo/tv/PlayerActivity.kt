@@ -824,7 +824,7 @@ class PlayerActivity : AppCompatActivity(), Connect.Listener, Carro.PausaAoDirig
         retomadas = 0
         pontoRetomada = -1
         handler.removeCallbacks(verificarTravamento)
-        reconexao?.let(handler::removeCallbacks)
+        cancelarReconexao()
         tentativaDesde = SystemClock.elapsedRealtime()
         urlTocando = null
         handler.removeCallbacks(prazo)
@@ -1014,8 +1014,10 @@ class PlayerActivity : AppCompatActivity(), Connect.Listener, Carro.PausaAoDirig
         pontoRetomada = ponto
         val espera = ESPERAS_RETOMADA[retomadas++]
         mostrarCarregando(getString(R.string.player_reconectando))
-        reconexao?.let(handler::removeCallbacks)
+        cancelarReconexao()
         reconexao = Runnable {
+            if (celular != null && foraDaTela) return@Runnable
+            reconexao = null
             if (player !== p) return@Runnable
             p.stop()
             p.seekTo(ponto)
@@ -1023,6 +1025,11 @@ class PlayerActivity : AppCompatActivity(), Connect.Listener, Carro.PausaAoDirig
             if (celular == null) handler.postDelayed(prazo, PRAZO_MS)
         }.also { handler.postDelayed(it, espera) }
         return true
+    }
+
+    private fun cancelarReconexao() {
+        reconexao?.let(handler::removeCallbacks)
+        reconexao = null
     }
 
     // Uma conexão aberta pode ficar sem entregar dados e sem gerar onPlayerError.
@@ -1044,7 +1051,7 @@ class PlayerActivity : AppCompatActivity(), Connect.Listener, Carro.PausaAoDirig
 
     private fun proximaFonte(posicao: Long) {
         handler.removeCallbacks(verificarTravamento)
-        reconexao?.let(handler::removeCallbacks)
+        cancelarReconexao()
         tentadas += fonte
         val proxima = opcoes.indices.firstOrNull { it !in tentadas }
         if (proxima != null) {
@@ -1118,6 +1125,7 @@ class PlayerActivity : AppCompatActivity(), Connect.Listener, Carro.PausaAoDirig
             if (celular != null) observarTravamento()
             when (state) {
                 Player.STATE_READY -> {
+                    if (celular != null) cancelarReconexao()
                     handler.removeCallbacks(prazo)
                     esconderCarregando()
                     if (travouDesde > 0 && SystemClock.elapsedRealtime() - travouDesde > 5_000) travadas++
@@ -1970,6 +1978,12 @@ class PlayerActivity : AppCompatActivity(), Connect.Listener, Carro.PausaAoDirig
 
     override fun onStart() {
         super.onStart()
+        if (foraDaTela && celular != null) {
+            reconexao?.let {
+                handler.removeCallbacks(it)
+                handler.post(it)
+            }
+        }
         foraDaTela = false
         Brilho.aplicar(this)
         Connect.listener = this
@@ -1980,6 +1994,10 @@ class PlayerActivity : AppCompatActivity(), Connect.Listener, Carro.PausaAoDirig
     override fun onStop() {
         super.onStop()
         foraDaTela = true
+        if (celular != null) {
+            handler.removeCallbacks(verificarTravamento)
+            reconexao?.let(handler::removeCallbacks)
+        }
         if (Connect.listener === this) Connect.listener = null
         guardar()
         player?.playWhenReady = false

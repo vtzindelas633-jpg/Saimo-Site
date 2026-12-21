@@ -15,9 +15,22 @@ import androidx.recyclerview.widget.RecyclerView
 import br.com.saimo.tv.Alvo
 import br.com.saimo.tv.Capas
 import br.com.saimo.tv.semDerrubar
+import coil3.dispose
 import coil3.load
 import coil3.request.crossfade
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+// Consultas simultâneas ao mesmo título usam o cache de Capas após a primeira.
+// Número fixo de travas, sem reter os títulos ou o contexto da tela.
+private val buscas = Array(32) { Mutex() }
+
+private fun ImageView.liberarCapa() {
+    dispose()
+    setImageDrawable(null)
+}
 
 /** Um título num cartão de capa (filme, série, anime, dorama). */
 internal data class Poster(
@@ -66,7 +79,7 @@ internal class CapasAdapter(
         val detalhe: TextView = raiz.findViewWithTag("det")
         val barra: ProgressBar = raiz.findViewWithTag("bar")
         val remover: ImageView = raiz.findViewWithTag("rem")
-        var pedido: String? = null
+        var tarefa: kotlinx.coroutines.Job? = null
     }
 
     override fun getItemViewType(position: Int) = if (itens[position].logo) 1 else 0
@@ -126,12 +139,15 @@ internal class CapasAdapter(
         holder.inicial.visibility = View.VISIBLE
         holder.barra.visibility = if (p.progresso != null && p.progresso > 0f) View.VISIBLE else View.GONE
         holder.barra.progress = ((p.progresso ?: 0f) * 1000).toInt()
-        holder.imagem.setImageDrawable(null)
-        holder.pedido = p.alvo.titulo
-        if (p.capa.isNotBlank()) carregar(holder, p.capa)
-        else escopo.launch(semDerrubar) {
-            val achada = Capas.capa(p.alvo.titulo, p.alvo.serie)
-            if (achada != null && holder.pedido == p.alvo.titulo) carregar(holder, achada)
+        holder.tarefa?.cancel()
+        holder.imagem.liberarCapa()
+        holder.tarefa = if (p.capa.isNotBlank()) {
+            carregar(holder, p.capa)
+            null
+        } else escopo.launch(semDerrubar) {
+            val trava = buscas[(p.alvo.titulo.hashCode() and Int.MAX_VALUE) % buscas.size]
+            val achada = trava.withLock { Capas.capa(p.alvo.titulo, p.alvo.serie) }
+            if (isActive && achada != null) carregar(holder, achada)
         }
         holder.itemView.setOnClickListener { p.aoTocar?.invoke() ?: aoTocar(p) }
         holder.remover.visibility = if (p.aoRemover != null) View.VISIBLE else View.GONE
@@ -139,9 +155,18 @@ internal class CapasAdapter(
         holder.itemView.setOnLongClickListener { p.aoRemover?.let { it(); true } ?: false }
     }
 
+    override fun onViewRecycled(holder: Holder) {
+        holder.tarefa?.cancel()
+        holder.tarefa = null
+        holder.imagem.liberarCapa()
+        holder.itemView.setOnClickListener(null)
+        holder.itemView.setOnLongClickListener(null)
+        holder.remover.setOnClickListener(null)
+    }
+
     private fun carregar(holder: Holder, url: String) {
         holder.imagem.load(url) {
-            crossfade(true)
+            crossfade(Desempenho.animar(holder.imagem.context))
             listener(onSuccess = { _, _ -> holder.inicial.visibility = View.INVISIBLE })
         }
     }
@@ -159,6 +184,13 @@ internal class FileirasAdapter(
     private val pool = RecyclerView.RecycledViewPool()
 
     fun mostrar(novas: List<Fileira>) { fileiras = novas; notifyDataSetChanged() }
+
+    /** A lista nova mantém as mesmas fileiras iniciais, inclusive o deslocamento. */
+    fun completar(novas: List<Fileira>) {
+        val inicio = fileiras.size
+        fileiras = novas
+        if (novas.size > inicio) notifyItemRangeInserted(inicio, novas.size - inicio)
+    }
 
     class Holder(raiz: View, val titulo: TextView, val mais: TextView, val lista: RecyclerView, val adapter: CapasAdapter) : RecyclerView.ViewHolder(raiz) {
         var heroi: HeroiAdapter? = null
@@ -227,6 +259,8 @@ internal class FileirasAdapter(
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
+        (holder.lista.layoutManager as LinearLayoutManager).initialPrefetchItemCount =
+            if (holder.heroi != null) 1 else Desempenho.antecipar(holder.lista.context)
         val f = fileiras[position]
         holder.heroi?.let { it.mostrar(f.itens); return }
         holder.cats?.let { holder.titulo.text = f.titulo; it.mostrar(f.categorias.orEmpty()); return }
@@ -286,18 +320,25 @@ internal class HeroiAdapter(
         h.titulo.text = p.titulo
         h.meta.text = listOfNotNull(p.detalhe, h.itemView.context.getString(if (p.alvo.serie) br.com.saimo.tv.R.string.vod_series else br.com.saimo.tv.R.string.vod_filmes)).joinToString("  ·  ")
         h.sinopse.text = ""
-        h.fundo.load(p.capa) { crossfade(true) }
+        h.fundo.load(p.capa) { crossfade(Desempenho.animar(h.fundo.context)) }
         h.itemView.setOnClickListener { aoTocar(p) }
         h.tarefa?.cancel()
         h.tarefa = escopo.launch(semDerrubar) {
             val f = br.com.saimo.tv.Detalhes.de(p.alvo.titulo, p.alvo.serie, p.alvo.tmdbId.takeIf { it > 0 }) ?: return@launch
-            if (h.bindingAdapterPosition != position) return@launch
-            f.fundo?.let { h.fundo.load(it) { crossfade(true) } }
+            if (!isActive || h.bindingAdapterPosition != position) return@launch
+            f.fundo?.let { h.fundo.load(it) { crossfade(Desempenho.animar(h.fundo.context)) } }
             h.sinopse.text = f.sinopse
             val ano = f.ano.ifBlank { p.detalhe.orEmpty() }
             h.meta.text = (listOf(ano) + f.generos.take(2)).filter { it.isNotBlank() }.joinToString("  ·  ")
                 .ifBlank { h.meta.text.toString() }
         }
+    }
+
+    override fun onViewRecycled(holder: H) {
+        holder.tarefa?.cancel()
+        holder.tarefa = null
+        holder.fundo.liberarCapa()
+        holder.itemView.setOnClickListener(null)
     }
 
     override fun getItemCount() = itens.size
@@ -319,6 +360,7 @@ internal class CategoriasAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>
         val cat = itens[position]
         val v = h.itemView as FrameLayout
         val c = v.context
+        liberar(v)
         v.removeAllViews()
         v.background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
             intArrayOf((cat.cor and 0x00FFFFFF) or 0x66000000, 0xE6121824.toInt())).apply { cornerRadius = Ui.dp(c, 16f).toFloat(); setStroke(Ui.dp(c, 1f), (cat.cor and 0x00FFFFFF) or 0x80000000.toInt()) }
@@ -328,7 +370,7 @@ internal class CategoriasAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>
                 scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true
                 background = Ui.fundo(Ui.CARTAO_FORTE, 8f, c)
                 rotation = (i - 1) * 9f; elevation = Ui.dp(c, (2 + i).toFloat()).toFloat()
-                load(url) { crossfade(true) }
+                load(url) { crossfade(Desempenho.animar(c)) }
             }, FrameLayout.LayoutParams(Ui.dp(c, 46f), Ui.dp(c, 68f), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = Ui.dp(c, (8 + (2 - i) * 18).toFloat()) })
         }
         v.addView(LinearLayout(c).apply {
@@ -340,6 +382,15 @@ internal class CategoriasAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>
             cat.detalhe?.let { addView(Ui.texto(c, 11f, cat.cor, negrito = true).apply { text = it }) }
         }, FrameLayout.LayoutParams(-1, -1))
         v.setOnClickListener { cat.aoTocar() }
+    }
+
+    private fun liberar(v: FrameLayout) {
+        for (i in 0 until v.childCount) (v.getChildAt(i) as? ImageView)?.liberarCapa()
+    }
+
+    override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
+        liberar(holder.itemView as FrameLayout)
+        holder.itemView.setOnClickListener(null)
     }
 
     override fun getItemCount() = itens.size

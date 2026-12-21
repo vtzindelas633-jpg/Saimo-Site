@@ -23,7 +23,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultLoadControl
+import br.com.saimo.tv.ReproducaoCelular
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -73,6 +73,41 @@ class CelularPlayerActivity : AppCompatActivity(), br.com.saimo.tv.Carro.PausaAo
     private var tocou = false
     private var retomadas = 0
 
+    private val reproducao by lazy { ReproducaoCelular(this) }
+    private var suspenso = false
+    private var voltarAoVivo = false
+    private var geracao = 0
+    /** Fonte que não abriu no prazo: a seguinte. */
+    private val prazo: Runnable = Runnable {
+        if (player.playbackState != Player.STATE_READY) recuperar()
+    }
+
+    private val reabrir = Runnable {
+        if (!suspenso && !isFinishing && !isDestroyed) {
+            player.stop()
+            player.seekToDefaultPosition()
+            player.prepare()
+            handler.removeCallbacks(prazo)
+            handler.postDelayed(prazo, PRAZO_MS)
+        }
+    }
+    private val estabilizou = Runnable { if (player.isPlaying) retomadas = 0 }
+
+    private fun cancelarTentativas() {
+        handler.removeCallbacks(prazo)
+        handler.removeCallbacks(reabrir)
+        handler.removeCallbacks(estabilizou)
+    }
+
+    private fun recuperar() {
+        cancelarTentativas()
+        if (suspenso) return
+        if (tocou && reproducao.recuperar && retomadas < 2) {
+            carregando.visibility = View.VISIBLE
+            handler.postDelayed(reabrir, if (++retomadas == 1) 500L else 2500L)
+        } else proximaFonte()
+    }
+
     private val esconder = Runnable { mostrarControles(false) }
 
     /// Tempo de uso ao vivo: a cada 15 s enquanto toca (o filme conta no PlayerActivity).
@@ -83,11 +118,6 @@ class CelularPlayerActivity : AppCompatActivity(), br.com.saimo.tv.Carro.PausaAo
         }
     }
     private var aoTocar: View.OnTouchListener? = null
-
-    /** Fonte que não abriu no prazo: a seguinte. */
-    private val prazo = Runnable {
-        if (!tocou) proximaFonte()
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -100,11 +130,9 @@ class CelularPlayerActivity : AppCompatActivity(), br.com.saimo.tv.Carro.PausaAo
         telaCheia()
         player = ExoPlayer.Builder(this)
             .setRenderersFactory(SaimoRenderersFactory(this))
-            .setLoadControl(DefaultLoadControl.Builder()
-                .setBufferDurationsMs(8_000, 25_000, 1_200, 2_500)
-                .setTargetBufferBytes(32 * 1024 * 1024)
-                .setPrioritizeTimeOverSizeThresholds(false)
-                .build())
+            .setLoadControl(reproducao.buffer(this, aoVivo = true))
+            .setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, true)
+            .setHandleAudioBecomingNoisy(true)
             .build().apply {
                 playWhenReady = true
                 addListener(ouvinte)
@@ -120,20 +148,35 @@ class CelularPlayerActivity : AppCompatActivity(), br.com.saimo.tv.Carro.PausaAo
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         br.com.saimo.tv.Janelinha.soltar(this, receptorJanelinha)
-        if (::player.isInitialized) player.release()
+        if (::player.isInitialized) {
+            player.removeListener(ouvinte)
+            video.player = null
+            player.release()
+            br.com.saimo.tv.Estatisticas.parar()
+        }
         super.onDestroy()
     }
 
     override fun onStop() {
         super.onStop()
         // Fora da janelinha, tela apagada ou outro app: o canal para (ao vivo não pausa, encerra).
-        if (!isInPictureInPictureMode && ::player.isInitialized) player.pause()
+        if (!isInPictureInPictureMode && ::player.isInitialized) {
+            suspenso = true
+            voltarAoVivo = player.playWhenReady && aviso.visibility != View.VISIBLE
+            cancelarTentativas()
+            player.pause()
+            if (voltarAoVivo) player.stop()
+        }
     }
 
     override fun onStart() {
         super.onStart()
         br.com.saimo.tv.Brilho.aplicar(this)
-        if (::player.isInitialized && !player.isPlaying) player.play()
+        suspenso = false
+        if (::player.isInitialized && voltarAoVivo) {
+            voltarAoVivo = false
+            tocar(indice, fonte)
+        }
     }
 
     override fun onUserLeaveHint() {
@@ -172,6 +215,8 @@ class CelularPlayerActivity : AppCompatActivity(), br.com.saimo.tv.Carro.PausaAo
             CanaisDaPessoa.abrir(this, nome) { tocar(alvo, f) }
             return
         }
+        cancelarTentativas()
+        val pedido = ++geracao
         indice = alvo
         val canal = canais[indice]
         // Sem fonte pedida, o canal abre na última que a pessoa assistiu.
@@ -189,7 +234,7 @@ class CelularPlayerActivity : AppCompatActivity(), br.com.saimo.tv.Carro.PausaAo
         if (br.com.saimo.tv.AddonsCanais.ehCanal(origem.url)) {
             val prontas = br.com.saimo.tv.AddonsCanais.resolvidas(origem.url)
             if (prontas == null) {
-                br.com.saimo.tv.AddonsCanais.preparar(origem.url) { if (indice == alvo && !isFinishing) tocar(alvo, f) }
+                br.com.saimo.tv.AddonsCanais.preparar(origem.url) { if (pedido == geracao && !isFinishing && !isDestroyed && !suspenso) tocar(alvo, f) }
                 return
             }
             origem = prontas.firstOrNull() ?: run { semSinal(); return }
@@ -205,6 +250,7 @@ class CelularPlayerActivity : AppCompatActivity(), br.com.saimo.tv.Carro.PausaAo
     }
 
     private fun proximaFonte() {
+        cancelarTentativas()
         val canal = canais.getOrNull(indice) ?: return
         val seguinte = (fonte + 1) % canal.sources.size.coerceAtLeast(1)
         if (seguinte != fonteInicial) {
@@ -222,7 +268,7 @@ class CelularPlayerActivity : AppCompatActivity(), br.com.saimo.tv.Carro.PausaAo
     }
 
     private fun semSinal() {
-        handler.removeCallbacks(prazo)
+        cancelarTentativas()
         player.stop()
         carregando.visibility = View.GONE
         avisoTexto.text = getString(R.string.celular_canal_fora)
@@ -246,27 +292,27 @@ class CelularPlayerActivity : AppCompatActivity(), br.com.saimo.tv.Carro.PausaAo
             when (estado) {
                 Player.STATE_READY -> {
                     tocou = true
-                    retomadas = 0
-                    handler.removeCallbacks(prazo)
+                    cancelarTentativas()
+                    handler.postDelayed(estabilizou, 30_000L)
                     carregando.visibility = View.GONE
                     canais.getOrNull(indice)?.let {
                         br.com.saimo.tv.FonteDoCanal.guardar(this@CelularPlayerActivity, it, fonte)
                     }
                 }
-                Player.STATE_BUFFERING -> carregando.visibility = View.VISIBLE
+                Player.STATE_BUFFERING -> {
+                    carregando.visibility = View.VISIBLE
+                    handler.removeCallbacks(estabilizou)
+                    if (tocou && reproducao.recuperar && !suspenso) {
+                        handler.removeCallbacks(prazo)
+                        handler.postDelayed(prazo, PRAZO_MS)
+                    }
+                }
                 else -> {}
             }
         }
 
         override fun onPlayerError(erro: PlaybackException) {
-            // Fonte que vinha tocando e tropeçou (rede): reabre a mesma antes de trocar.
-            if (tocou && retomadas < 2) {
-                retomadas += 1
-                player.prepare()
-                player.play()
-                return
-            }
-            proximaFonte()
+            recuperar()
         }
     }
 
@@ -280,7 +326,7 @@ class CelularPlayerActivity : AppCompatActivity(), br.com.saimo.tv.Carro.PausaAo
         val tam = player.videoSize
         var resolucao = br.com.saimo.tv.rotuloResolucao(tam.width, tam.height).substringAfter(" · ")
         resolucao += Upscaling.sufixoResolucao(tam.height, tam.width)
-        osd.atualizar(canal, numeroDoCanal(canal), resolucao)
+        osd.atualizar(canal, numeroDoCanal(canal), resolucao + reproducao.dados(player))
         val favorito = Favorites.contains(canal.name)
         estrela.setImageResource(if (favorito) R.drawable.ic_star else R.drawable.ic_star_outline)
         estrela.imageTintList = Ui.tingir(if (favorito) Ui.ACENTO else Ui.TEXTO)
@@ -320,7 +366,7 @@ class CelularPlayerActivity : AppCompatActivity(), br.com.saimo.tv.Carro.PausaAo
         if (mostrar && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode) return
         if (mostrar) runCatching { atualizarInfo() }
         handler.removeCallbacks(esconder)
-        controles.animate().alpha(if (mostrar) 1f else 0f).setDuration(180).withStartAction {
+        controles.animate().alpha(if (mostrar) 1f else 0f).setDuration(if (Desempenho.animar(this)) 180L else 0L).withStartAction {
             if (mostrar) controles.visibility = View.VISIBLE
         }.withEndAction {
             if (!mostrar) controles.visibility = View.GONE

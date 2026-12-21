@@ -30,6 +30,7 @@ import br.com.saimo.tv.SemListaActivity
 import br.com.saimo.tv.Vod
 import br.com.saimo.tv.semDerrubar
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 
 /**
  * Filmes ou séries no celular: o que está em andamento, as fileiras do
@@ -44,6 +45,7 @@ internal class AbaVod(private val tela: AppCompatActivity) {
     private lateinit var carregando: ProgressBar
     private lateinit var vazio: LinearLayout
     private var montada = false
+    private var tarefa: kotlinx.coroutines.Job? = null
 
     val vista: View by lazy { montarVista() }
 
@@ -53,7 +55,8 @@ internal class AbaVod(private val tela: AppCompatActivity) {
     }
 
     private fun carregar(rapido: Boolean = false) {
-        tela.lifecycleScope.launch(semDerrubar) {
+        tarefa?.cancel()
+        tarefa = tela.lifecycleScope.launch(semDerrubar) {
             if (!rapido) carregando.visibility = View.VISIBLE
             Generos.carregar(tela)
             CategoriasVod.carregar(tela)
@@ -63,7 +66,7 @@ internal class AbaVod(private val tela: AppCompatActivity) {
             val lista = mutableListOf<Fileira>()
             val destaques = Destaques.filas(tela)
             // O destaque do topo, como na TV Box: os primeiros títulos em alta, largos.
-            destaques.asSequence().map { f -> f.itens.filter { it.capa.isNotEmpty() } }.firstOrNull { it.size >= 3 }?.take(8)?.let { topo ->
+            destaques.asSequence().map { f -> f.itens.asSequence().filter { it.capa.isNotEmpty() }.take(8).toList() }.firstOrNull { it.size >= 3 }?.let { topo ->
                 lista += Fileira("", topo.map { i ->
                     Poster(Alvo(i.titulo, i.serie, i.letra, i.ano, if (i.daColecao) i.colecao else ""), i.capa,
                         titulo = Generos.semAno(i.titulo), detalhe = i.ano.ifBlank { null })
@@ -92,7 +95,16 @@ internal class AbaVod(private val tela: AppCompatActivity) {
                 })
             }
             // Como a página da TV Box: lançamentos e uma fileira por gênero (com "Ver tudo"), do acervo inteiro.
+            // As primeiras fileiras já podem aparecer antes de varrer o acervo e consultar addons.
+            // Não revelar conteúdo antes de aplicar os filtros escolhidos.
+            val parcial = if (!rapido && !FiltroDoOnDemand.ativo) lista.toList() else null
+            if (parcial != null) {
+                ensureActive()
+                fileiras.mostrar(parcial)
+                carregando.visibility = View.GONE
+            }
             lista += lancamentosEGeneros()
+            ensureActive()
             if (AddonsStore.temCatalogoAtivo()) {
                 for (f in AddonsService.carregarFilasCatalogo(tela, filtroSerie = null)) {
                     val itens = f.cartoes.mapNotNull { c ->
@@ -110,11 +122,11 @@ internal class AbaVod(private val tela: AppCompatActivity) {
                     if (itens.isEmpty()) null else f.copy(itens = itens)
                 }
             } else lista
-            if (filtrada !== lista) { val nova = filtrada.toList(); lista.clear(); lista.addAll(nova) }
+            ensureActive()
             carregando.visibility = View.GONE
-            val semNada = lista.isEmpty() && destaques.isEmpty() && Vod.entradas(tela).isEmpty() && !AddonsStore.temAtivo()
+            val semNada = filtrada.isEmpty() && destaques.isEmpty() && Vod.entradas(tela).isEmpty() && !AddonsStore.temAtivo()
             vazio.visibility = if (semNada) View.VISIBLE else View.GONE
-            fileiras.mostrar(lista)
+            if (parcial != null && filtrada === lista) fileiras.completar(lista) else fileiras.mostrar(filtrada)
         }
     }
 
@@ -143,8 +155,8 @@ internal class AbaVod(private val tela: AppCompatActivity) {
 
     private suspend fun categorias(destaques: List<Destaques.Fila>): List<Categoria> {
         val c = tela
-        val todos = destaques.flatMap { it.itens }.filter { it.capa.isNotEmpty() }
-        fun capas(f: (Destaques.Item) -> Boolean) = todos.filter(f).map { it.capa }.distinct().take(3)
+        val todos = destaques.asSequence().flatMap { it.itens.asSequence() }.filter { it.capa.isNotEmpty() }
+        fun capas(f: (Destaques.Item) -> Boolean) = todos.filter(f).map { it.capa }.distinct().take(3).toList()
         val entradas = Vod.entradas(c)
         fun conta(cat: String) = entradas.count { CategoriasVod.tem(it.achado.titulo, it.serie, cat) }
         val novelinhas = runCatching { br.com.saimo.tv.Novelinhas.carregar(c) }.getOrDefault(emptyList())
@@ -169,26 +181,40 @@ internal class AbaVod(private val tela: AppCompatActivity) {
     private suspend fun lancamentosEGeneros(): List<Fileira> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
         val anoMax = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) + 1
         val anoRegex = Regex("\\((\\d{4})\\)")
-        val candidatos = Vod.entradas(tela).asSequence().mapNotNull { e ->
+        // Só os primeiros 25/30 de cada seção são exibidos. A inserção depois dos
+        // empates preserva a ordem do catálogo sem ordenar nem reter o acervo todo.
+        val generos = Generos.todos.sortedBy { g -> PaginaActivity.ORDEM_GENEROS.indexOf(g).let { if (it < 0) 99 else it } }
+        val bits = generos.map { Generos.bit(it) }
+        val porGenero = List(generos.size) { mutableListOf<Candidato>() }
+        val filmes = mutableListOf<Candidato>()
+        val series = mutableListOf<Candidato>()
+        fun inserir(fila: MutableList<Candidato>, limite: Int, item: Candidato) {
+            if (fila.size == limite && item.ano <= fila.last().ano) return
+            val i = fila.indexOfFirst { it.ano < item.ano }
+            if (i < 0) fila.add(item) else fila.add(i, item)
+            if (fila.size > limite) fila.removeAt(limite)
+        }
+        for (e in Vod.entradas(tela)) {
+            ensureActive()
             val a = e.achado
-            val capa = Generos.capa(a.titulo, a.serie) ?: return@mapNotNull null
+            val capa = Generos.capa(a.titulo, a.serie) ?: continue
             val ano = (a.ano.toIntOrNull() ?: anoRegex.find(a.titulo)?.groupValues?.get(1)?.toIntOrNull() ?: 0).takeIf { it in 1900..anoMax } ?: 0
-            Candidato(Alvo(a.titulo, a.serie, a.letra, a.ano), ano, capa, Generos.bits(a.titulo, a.serie))
-        }.toList()
+            if (a.serie && ano < anoMax - 2) continue
+            val item = Candidato(Alvo(a.titulo, a.serie, a.letra, a.ano), ano, capa, Generos.bits(a.titulo, a.serie))
+            if (ano >= anoMax - 2) inserir(if (a.serie) series else filmes, 30, item)
+            if (!a.serie) for (i in bits.indices) if (item.generos and bits[i] != 0) inserir(porGenero[i], 25, item)
+        }
         fun poster(c: Candidato) = Poster(c.alvo, c.capa, titulo = Generos.semAno(c.alvo.titulo), detalhe = c.ano.takeIf { it > 0 }?.toString())
         val saida = mutableListOf<Fileira>()
-        val esteAno = anoMax - 1
         for (serie in listOf(false, true)) {
-            candidatos.filter { it.alvo.serie == serie && it.ano >= esteAno - 1 }.sortedByDescending { it.ano }.take(30).takeIf { it.size >= 4 }?.let {
+            (if (serie) series else filmes).takeIf { it.size >= 4 }?.let {
                 saida += Fileira(tela.getString(if (serie) R.string.celular_series_novas else R.string.celular_filmes_novos), it.map(::poster),
                     acaoTitulo = { GradeActivity.abrir(tela, if (serie) GradeActivity.SERIES else GradeActivity.FILMES) })
             }
         }
         val tipo = GradeActivity.FILMES
-        val generos = Generos.todos.sortedBy { g -> br.com.saimo.tv.PaginaActivity.ORDEM_GENEROS.indexOf(g).let { if (it < 0) 99 else it } }
-        for (g in generos) {
-            val bit = Generos.bit(g)
-            val itens = candidatos.filter { !it.alvo.serie && it.generos and bit != 0 }.sortedByDescending { it.ano }.take(25)
+        for ((i, g) in generos.withIndex()) {
+            val itens = porGenero[i]
             if (itens.size < 6) continue
             saida += Fileira(tela.getString(R.string.ondemand_genero_filmes, g.lowercase(java.util.Locale.ROOT)), itens.map(::poster), acaoTitulo = { GradeActivity.abrir(tela, tipo, g) })
         }
