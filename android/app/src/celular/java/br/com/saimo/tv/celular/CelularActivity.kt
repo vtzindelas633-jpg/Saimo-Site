@@ -39,6 +39,7 @@ import coil3.load
 import coil3.request.crossfade
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -164,17 +165,27 @@ class CelularActivity : AppCompatActivity() {
         filtrar()
     }
 
+    private var pesquisa: kotlinx.coroutines.Job? = null
+
     private fun filtrar() {
+        pesquisa?.cancel()
         val termo = Epg.normalise(filtro)
-        val visiveis = if (termo.isEmpty() && (secaoEscolhida == null || secaoEscolhida == TODOS)) todos else todos.filter { c ->
-            val naSecao = when (secaoEscolhida) {
+        val secao = if (secaoEscolhida == null || secaoEscolhida == TODOS) todos else todos.filter { c ->
+            when (secaoEscolhida) {
                 null, TODOS -> true
                 Categorias.FAVORITOS -> Favorites.contains(c.name)
                 else -> Categorias.de(c) == secaoEscolhida
             }
-            naSecao && (termo.isEmpty() || Epg.normalise(c.name).contains(termo))
         }
-        canais.mostrar(visiveis)
+        if (termo.isEmpty()) canais.mostrar(secao)
+        else pesquisa = lifecycleScope.launch(semDerrubar) {
+            // Agrupa digitação rápida. Uma nova busca cancela o resultado da anterior.
+            delay(110)
+            val encontrados = withContext(Dispatchers.Default) {
+                secao.filter { c -> ensureActive(); Epg.normalise(c.name).contains(termo) }
+            }
+            canais.mostrar(encontrados)
+        }
         contagem.text = resources.getQuantityString(R.plurals.celular_canais, todos.size, todos.size)
     }
 

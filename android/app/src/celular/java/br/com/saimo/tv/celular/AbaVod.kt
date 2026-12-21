@@ -157,8 +157,11 @@ internal class AbaVod(private val tela: AppCompatActivity) {
         val c = tela
         val todos = destaques.asSequence().flatMap { it.itens.asSequence() }.filter { it.capa.isNotEmpty() }
         fun capas(f: (Destaques.Item) -> Boolean) = todos.filter(f).map { it.capa }.distinct().take(3).toList()
-        val entradas = Vod.entradas(c)
-        fun conta(cat: String) = entradas.count { CategoriasVod.tem(it.achado.titulo, it.serie, cat) }
+        val (temNovelas, temKids) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val entradas = Vod.entradas(c)
+            fun tem(cat: String) = entradas.any { CategoriasVod.tem(it.achado.titulo, it.serie, cat) }
+            tem(CategoriasVod.NOVELA) to tem(CategoriasVod.KIDS)
+        }
         val novelinhas = runCatching { br.com.saimo.tv.Novelinhas.carregar(c) }.getOrDefault(emptyList())
         val on = { cat: br.com.saimo.tv.OnDemandFiltro.Cat -> br.com.saimo.tv.OnDemandFiltro.visivel(c, cat) }
         return listOfNotNull(
@@ -167,11 +170,11 @@ internal class AbaVod(private val tela: AppCompatActivity) {
             Categoria(c.getString(R.string.vod_animes), R.drawable.ic_auto_awesome, 0xFFFFB454.toInt(), capas { it.tipo == 'a' }) { PaginaActivity.abrir(c, GradeActivity.ANIMES) }.takeIf { on(br.com.saimo.tv.OnDemandFiltro.Cat.ANIMES) },
             Categoria(c.getString(R.string.vod_doramas), R.drawable.ic_favorite, 0xFFFF7EB6.toInt(), capas { it.tipo == 'd' }) { PaginaActivity.abrir(c, GradeActivity.DORAMAS) }.takeIf { on(br.com.saimo.tv.OnDemandFiltro.Cat.DORAMAS) },
             Categoria(c.getString(R.string.vod_novelas), R.drawable.ic_theater_comedy, 0xFFC792EA.toInt(),
-                capas { CategoriasVod.tem(it.titulo, it.serie, CategoriasVod.NOVELA) }).takeIf { conta(CategoriasVod.NOVELA) > 0 }?.copy(aoTocar = { PaginaActivity.abrir(c, GradeActivity.NOVELAS) }),
+                capas { CategoriasVod.tem(it.titulo, it.serie, CategoriasVod.NOVELA) }).takeIf { temNovelas }?.copy(aoTocar = { PaginaActivity.abrir(c, GradeActivity.NOVELAS) }),
             Categoria(c.getString(R.string.vod_novelinhas), R.drawable.ic_celular_em_pe, 0xFFFF7EB6.toInt(),
                 novelinhas.take(3).map { it.capa }) { br.com.saimo.tv.NovelinhasActivity.abrir(c) }.takeIf { novelinhas.isNotEmpty() },
             Categoria(c.getString(R.string.vod_kids), R.drawable.ic_child_care, 0xFF7EE787.toInt(),
-                capas { CategoriasVod.tem(it.titulo, it.serie, CategoriasVod.KIDS) }).takeIf { conta(CategoriasVod.KIDS) > 0 }?.copy(aoTocar = { PaginaActivity.abrir(c, GradeActivity.KIDS) }),
+                capas { CategoriasVod.tem(it.titulo, it.serie, CategoriasVod.KIDS) }).takeIf { temKids }?.copy(aoTocar = { PaginaActivity.abrir(c, GradeActivity.KIDS) }),
             Categoria(c.getString(R.string.vod_favoritos), R.drawable.ic_star, 0xFFFBBF24.toInt(), emptyList()) { GradeActivity.abrir(c, GradeActivity.FAVORITOS) },
         )
     }
@@ -188,12 +191,6 @@ internal class AbaVod(private val tela: AppCompatActivity) {
         val porGenero = List(generos.size) { mutableListOf<Candidato>() }
         val filmes = mutableListOf<Candidato>()
         val series = mutableListOf<Candidato>()
-        fun inserir(fila: MutableList<Candidato>, limite: Int, item: Candidato) {
-            if (fila.size == limite && item.ano <= fila.last().ano) return
-            val i = fila.indexOfFirst { it.ano < item.ano }
-            if (i < 0) fila.add(item) else fila.add(i, item)
-            if (fila.size > limite) fila.removeAt(limite)
-        }
         for (e in Vod.entradas(tela)) {
             ensureActive()
             val a = e.achado
@@ -201,8 +198,8 @@ internal class AbaVod(private val tela: AppCompatActivity) {
             val ano = (a.ano.toIntOrNull() ?: anoRegex.find(a.titulo)?.groupValues?.get(1)?.toIntOrNull() ?: 0).takeIf { it in 1900..anoMax } ?: 0
             if (a.serie && ano < anoMax - 2) continue
             val item = Candidato(Alvo(a.titulo, a.serie, a.letra, a.ano), ano, capa, Generos.bits(a.titulo, a.serie))
-            if (ano >= anoMax - 2) inserir(if (a.serie) series else filmes, 30, item)
-            if (!a.serie) for (i in bits.indices) if (item.generos and bits[i] != 0) inserir(porGenero[i], 25, item)
+            if (ano >= anoMax - 2) inserirPorAno(if (a.serie) series else filmes, 30, item) { it.ano }
+            if (!a.serie) for (i in bits.indices) if (item.generos and bits[i] != 0) inserirPorAno(porGenero[i], 25, item) { it.ano }
         }
         fun poster(c: Candidato) = Poster(c.alvo, c.capa, titulo = Generos.semAno(c.alvo.titulo), detalhe = c.ano.takeIf { it > 0 }?.toString())
         val saida = mutableListOf<Fileira>()
