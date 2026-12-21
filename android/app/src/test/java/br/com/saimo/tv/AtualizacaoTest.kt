@@ -9,17 +9,21 @@ import org.junit.Test
 
 class AtualizacaoTest {
 
-    private val apk = "https://github.com/dono/repo/releases/download/v2.4.0/SaimoTV.apk"
+    private val celular = BuildConfig.FLAVOR == "celular"
+    private val alvo = if (celular) "celular" else "tvbox"
+    private val outro = if (celular) "tvbox" else "celular"
+    private val nome = if (celular) "SaimoCell.apk" else "SaimoTV.apk"
+    private val apk = "https://github.com/dono/repo/releases/download/v2.4.0/$nome"
 
     private fun json(url: String = apk, tag: String = "v2.4.0", sha: String = "ABC123") = """
         {"versao":"2.4.0","tag":"$tag","publicadoEm":"2026-10-19T00:00:00Z","notas":"texto",
          "arquivos":{
-          "tvbox":{"nome":"SaimoTV.apk","url":"$url","bytes":4926733,"sha256":"$sha"},
-          "celular":{"nome":"SaimoCell.apk","url":"https://evil.com/x.apk","bytes":0,"sha256":""}}}
+          "$alvo":{"nome":"$nome","url":"$url","bytes":4926733,"sha256":"$sha"},
+          "$outro":{"nome":"outro.apk","url":"https://evil.com/x.apk","bytes":0,"sha256":""}}}
     """.trimIndent()
 
     @Test
-    fun `le a versao da tv box`() {
+    fun `le a versao da variante instalada`() {
         val v = Atualizacao.interpretar(json())!!
         assertEquals("v2.4.0", v.tag)
         assertEquals("2.4.0", v.numero)
