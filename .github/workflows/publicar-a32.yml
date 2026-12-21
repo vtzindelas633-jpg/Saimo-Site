@@ -1,0 +1,27 @@
+name: Publicar Saimo A32 assinado
+on:
+  push:
+    branches: [android-a32]
+    paths: ['releases/android-a32/Saimo-3.9.4-A32-arm64.apk']
+permissions:
+  contents: write
+jobs:
+  publicar:
+    if: github.repository == 'vtzindelas633-jpg/Saimo-Site'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verificar o binário assinado e publicar a versão 3.9.4
+        working-directory: releases/android-a32
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          apk=Saimo-3.9.4-A32-arm64.apk
+          echo "387776842500bcc6b76f85dbafb3678ecd249f341200d0c19cef169b7eb06f00  $apk" | sha256sum -c -
+          sha256sum -c SHA256SUMS
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --print-certs "$apk" | grep -F '67d7945c5362403ebf750f359d82b405999bf796cb292adaa75a0aa1bb08a64e'
+          gh release create android-a32-v3.9.4-1 --target 9d5bbe8a7a55d9469a36ed7ebbdaa1e13a8b1f90 --title 'Saimo 3.9.4 · Android ARM64 · Galaxy A32' --notes-file NOTAS.md --latest=false "$apk" SHA256SUMS
