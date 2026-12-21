@@ -1,0 +1,184 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  App de celular (variante "celular" do mesmo código do TV Box). Telas de toque
+  em src/celular; o resto é o do TV Box. Aqui só o que muda no manifesto.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Celular: sem exigir TV; toque obrigatório. -->
+    <uses-feature android:name="android.software.leanback" android:required="false" tools:replace="android:required" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="true" tools:replace="android:required" />
+
+    <!--
+      Carros com Android embutido (Android Automotive OS): o app entra como app
+      de vídeo estacionado (appCategory="video"; com o carro andando o vídeo
+      pausa, ver Carro.kt). Nada disso é exigido: o mesmo pacote serve celular e
+      carro. Telas em retrato não podem exigir tela em pé (a do carro é deitada).
+    -->
+    <!-- Sem android.hardware.type.automotive: a Play não aceita ele junto do
+         Android Auto (com.google.android.gms.car.application) no mesmo pacote.
+         O carro com Android embutido precisaria de um pacote na faixa Automotive. -->
+    <uses-feature android:name="android.hardware.screen.portrait" android:required="false" />
+    <uses-feature android:name="android.hardware.screen.landscape" android:required="false" />
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+
+    <!-- Som da TV no fone com a tela apagada; Android 17: falar com a TV na rede. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- Vídeo no Android Auto: superfície de desenho e modelos de navegação; velocidade para pausar andando. -->
+    <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
+    <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
+    <uses-permission android:name="com.google.android.gms.permission.CAR_SPEED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+
+    <application android:appCategory="video">
+        <!-- No carro, barra do sistema com voltar e fechar (as telas do celular não têm um botão de sair em todas). -->
+        <meta-data android:name="android.software.car.display_compatibility" android:value="true" />
+        <service android:name=".celular.SomDaTv" android:exported="false" android:foregroundServiceType="mediaPlayback" />
+        <service android:name=".celular.PararSom" android:exported="false" />
+        <!-- Downloads de filmes e episódios (BaixadorRapido): várias conexões, notificação de andamento. -->
+        <service android:name=".celular.BaixadorServico" android:exported="false" android:foregroundServiceType="dataSync" />
+        <activity
+            android:name=".celular.RemotoActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.Saimo.Celular.Gaveta" />
+        <meta-data
+            android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
+            android:value="br.com.saimo.tv.celular.OpcoesDoCast" />
+        <!-- A abertura da TV não é a porta de entrada aqui. -->
+        <!-- Telas da TV Box abertas no celular: em pé (com os layouts de res/layout do celular). -->
+        <!-- Filme e série: janelinha (picture-in-picture) só no celular. -->
+        <!-- O tamanho mínimo da janela (feito para os óculos) deixava a janelinha do tamanho da tela. -->
+        <activity android:name="br.com.saimo.tv.PlayerActivity" android:supportsPictureInPicture="true" android:resizeableActivity="true" tools:node="merge">
+            <layout tools:node="removeAll" />
+        </activity>
+        <activity android:name="br.com.saimo.tv.NovelinhaPlayerActivity" android:screenOrientation="portrait" tools:replace="android:screenOrientation" tools:node="merge" />
+        <activity android:name="br.com.saimo.tv.AjustesActivity" android:screenOrientation="portrait" tools:replace="android:screenOrientation" tools:node="merge" />
+        <activity android:name="br.com.saimo.tv.GradeActivity" android:screenOrientation="portrait" tools:replace="android:screenOrientation" tools:node="merge" />
+        <activity android:name="br.com.saimo.tv.AcessibilidadeActivity" android:screenOrientation="portrait" tools:replace="android:screenOrientation" tools:node="merge" />
+        <activity android:name="br.com.saimo.tv.PaginaActivity" android:screenOrientation="portrait" tools:replace="android:screenOrientation" tools:node="merge" />
+        <activity android:name="br.com.saimo.tv.NovelinhasActivity" android:screenOrientation="portrait" tools:replace="android:screenOrientation" tools:node="merge" />
+        <activity android:name="br.com.saimo.tv.BuscaActivity" android:screenOrientation="portrait" tools:replace="android:screenOrientation" tools:node="merge" />
+        <activity android:name="br.com.saimo.tv.AtorActivity" android:screenOrientation="portrait" tools:replace="android:screenOrientation" tools:node="merge" />
+        <activity android:name="br.com.saimo.tv.GuideActivity" android:screenOrientation="portrait" tools:replace="android:screenOrientation" tools:node="merge" />
+        <activity android:name="br.com.saimo.tv.AddonsTela" android:screenOrientation="portrait" tools:replace="android:screenOrientation" tools:node="merge" />
+        <activity android:name="br.com.saimo.tv.EventosActivity" android:screenOrientation="portrait" tools:replace="android:screenOrientation" tools:node="merge" />
+        <activity android:name="br.com.saimo.tv.RadiosActivity" android:screenOrientation="portrait" tools:replace="android:screenOrientation" tools:node="merge" />
+        <activity android:name="br.com.saimo.tv.DoacaoActivity" android:screenOrientation="portrait" tools:replace="android:screenOrientation" tools:node="merge" />
+        <activity android:name="br.com.saimo.tv.PerfisActivity" android:screenOrientation="portrait" tools:replace="android:screenOrientation" tools:node="merge" />
+        <activity android:name="br.com.saimo.tv.SemListaActivity" android:screenOrientation="portrait" tools:replace="android:screenOrientation" tools:node="merge" />
+
+        <activity android:name=".EscolhaActivity" tools:node="merge">
+            <intent-filter tools:node="removeAll" />
+        </activity>
+
+        <!-- Busca do sistema: autoridade própria (o TV Box instalado no mesmo aparelho usa a dele). -->
+        <provider
+            android:name=".BuscaDoSistema"
+            android:authorities="com.saimo.tv.busca"
+            tools:replace="android:authorities" />
+
+        <activity
+            android:name=".celular.CelularActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.Saimo.Celular">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".celular.CelularFichaActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.Saimo.Celular" />
+
+        <!-- Conta: também abre pelo QR da TV (saimo://conectar?c=… ou o site …/conectar?c=…). -->
+        <activity
+            android:name=".celular.CelularContaActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.Saimo.Celular">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="saimo" android:host="conectar" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="saimo-tv.com.br" android:pathPrefix="/conectar" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".celular.CelularRadioActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.Saimo.Celular" />
+
+        <!-- Android Auto (qualquer carro com Android Auto): o Saimo como app de áudio. -->
+        <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc" />
+        <!-- Android Automotive OS (carros com Android embutido): o mesmo arquivo, outro nome. -->
+        <meta-data android:name="com.android.automotive" android:resource="@xml/automotive_app_desc" />
+
+        <!-- Vídeo no Android Auto (APK do site, como os apps do AAAD): tela de
+             navegação do Car App Library com o vídeo desenhado nela. A build da
+             loja remove este serviço (src/loja/AndroidManifest.xml). -->
+        <service
+            android:name=".celular.CarroVideoServico"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService" />
+                <category android:name="androidx.car.app.category.NAVIGATION" />
+            </intent-filter>
+        </service>
+        <meta-data android:name="androidx.car.app.minCarApiLevel" android:value="1" />
+
+        <!-- Rádios: som em segundo plano com a sessão de mídia (notificação, tela de bloqueio, fone). -->
+        <service
+            android:name=".celular.RadioServico"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+
+        <activity
+            android:name=".celular.CelularEventosActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.Saimo.Celular" />
+
+        <activity
+            android:name=".celular.DownloadsActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.Saimo.Celular" />
+
+        <activity
+            android:name=".celular.CelularPlayerActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:screenOrientation="sensorLandscape"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
+            android:theme="@style/Theme.Saimo.Celular.Player" />
+    </application>
+</manifest>
