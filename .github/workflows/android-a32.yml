@@ -1,0 +1,63 @@
+name: Saimo celular ARM64
+on:
+  push:
+    branches: [android-a32]
+    paths: ['android/**', '.github/workflows/android-a32.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  celular:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    env:
+      SAIMO_CHAVES_LISTAS: ${{ runner.temp }}/listas.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
+      - name: Preparar chaves privadas ou identidade temporária de teste
+        env:
+          LISTAS: ${{ secrets.SAIMO_LISTAS_BASE64 }}
+          KEYSTORE: ${{ secrets.SAIMO_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.SAIMO_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.SAIMO_KEY_PASSWORD }}
+          ALIAS: ${{ secrets.SAIMO_KEY_ALIAS }}
+        run: |
+          set -eu
+          umask 077
+          if [ -n "$LISTAS" ]; then
+            printf '%s' "$LISTAS" | base64 -d > "$SAIMO_CHAVES_LISTAS"
+          else
+            echo "::warning::Listas cifradas oficiais indisponíveis"
+            python3 -c 'import json,secrets; print(json.dumps({"apps":{a:{"id":"fork-"+a,"chave":secrets.token_hex(32)} for a in ["celular","tvbox"]}}))' > "$SAIMO_CHAVES_LISTAS"
+          fi
+          file="$RUNNER_TEMP/assinatura.p12"
+          if [ -n "$KEYSTORE" ]; then
+            printf '%s' "$KEYSTORE" | base64 -d > "$file"
+            : "${PASSWORD:?}" "${ALIAS:?}"
+          else
+            echo "::warning::Assinatura temporária para testes. Incompatível com outras instalações."
+            PASSWORD=$(openssl rand -hex 24)
+            ALIAS=a32
+            keytool -genkeypair -alias a32 -keystore "$file" -storepass "$PASSWORD" -storetype PKCS12 -keyalg RSA -keysize 3072 -validity 10000 -dname 'CN=Saimo CI'
+          fi
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$file" "$PASSWORD" "$ALIAS" "${KEY_PASSWORD:-$PASSWORD}" > keystore-celular.properties
+      - run: ./gradlew assembleCelularRelease testCelularDebugUnitTest -PcelularArm64=true --no-daemon
+      - name: Verificar APK
+        run: |
+          cp app/build/outputs/apk/celular/release/*.apk Saimo-A32-arm64.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose Saimo-A32-arm64.apk
+          sha256sum Saimo-A32-arm64.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Saimo-celular-arm64
+          path: |
+            android/Saimo-A32-arm64.apk
+            android/SHA256SUMS
