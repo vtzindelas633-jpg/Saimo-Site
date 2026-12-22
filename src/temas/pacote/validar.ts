@@ -8,6 +8,7 @@ import { validarEsquema } from "./esquema.ts";
 import { ACENTOS, dimensoes, faltandoNaFonte, tipoReal } from "./midia.ts";
 import { type AppId, type Contexto } from "./padrao.ts";
 import { ehProtegido, frequenciaPisca, resolver } from "./resolver.ts";
+import type { Disposicao } from "./layout.ts";
 import { ErroZip, LIMITES_ZIP, lerZip } from "./zip.ts";
 
 export interface Problema { codigo: string; msg: string; onde?: string }
@@ -127,7 +128,7 @@ export function validarArquivos(arquivos: Map<string, Uint8Array>, op: OpcoesVal
     const [pasta, arq] = partes;
     if (!PASTAS[pasta].includes(ext)) { erro("ARQUIVO_PROIBIDO", `Arquivo proibido: ${nome} (em ${pasta}/ só ${PASTAS[pasta].join(", ")})`, nome); continue; }
     if (!/^[a-z0-9_-]{1,40}(@2x)?\.[a-z0-9]+$/.test(arq)) erro("ARQUIVO_NOME", `Nome inválido: ${nome} (só minúsculas sem acento, números, - e _)`, nome);
-    if (!citados.has(nome) && pasta !== "previa" && !(arq.includes("@2x") && citados.has(nome.replace("@2x", "")))) {
+    if (!citados.has(nome) && pasta !== "previa" && !(arq.includes("@2x") && citados.has(nome.replace("@2x", ""))) && !(ext === "m4a" && citados.has(nome.replace(/\.m4a$/, ".ogg")))) {
       aviso("ARQUIVO_SOBRANDO", `Arquivo não usado no tema.json: ${nome}`, nome);
     }
     const real = tipoReal(dados);
@@ -238,10 +239,42 @@ export function validarArquivos(arquivos: Map<string, Uint8Array>, op: OpcoesVal
     checar("texto", "superficie", 4.5, "Texto pouco legível nos cartões");
     checar("primariaTexto", "primaria", 4.5, "Texto dos botões pouco legível");
     checar("foco", "fundo", 3, "Foco pouco visível");
+    // Tempo da barra de progresso: legível sobre o painel (ou o fundo, se não houver painel).
+    for (const [nomeBarra, b] of Object.entries(r.barras)) {
+      if (b.tempo.posicao === "escondido") continue;
+      const sobre = b.painel.cor ?? fundo;
+      const v = piorContraste(b.tempo.cor, sobre as string, base);
+      const chave = `barra/${nomeBarra}/${b.tempo.cor}/${JSON.stringify(sobre)}`;
+      if (v < 3 && !vistos.has(chave)) { vistos.add(chave); erro("CONTRASTE", `Tempo da barra de progresso (${nomeBarra}) pouco legível (${onde}): contraste ${v.toFixed(1)}:1, mínimo 3:1`, `barras.${nomeBarra}.tempo.cor`); }
+    }
+    // Botões do player: o ícone aparece sobre o corpo, no foco e no tocar/pausar.
+    for (const [nomeBarra, b] of Object.entries(r.barras)) {
+      const bt = b.botoes;
+      if (!bt) continue;
+      for (const [parte, icone, corpo] of [["botoes", bt.icone, bt.cor], ["botoes.foco", bt.foco.icone, bt.foco.cor], ["botoes.principal", bt.principal.icone, bt.principal.cor]] as const) {
+        if (!icone || !corpo) continue;
+        const v = piorContraste(icone, corpo, base);
+        const chave = `${nomeBarra}/${parte}/${icone}/${JSON.stringify(corpo)}`;
+        if (v < 3 && !vistos.has(chave)) { vistos.add(chave); erro("CONTRASTE", `Ícone dos botões do player (${nomeBarra}) pouco visível (${onde}): contraste ${v.toFixed(1)}:1, mínimo 3:1`, `barras.${nomeBarra}.${parte}.icone`); }
+      }
+    }
+    // Menu com fundo próprio: os nomes das abas precisam aparecer.
+    const disp = (r.layout.menu as { disposicao: Disposicao | null }).disposicao;
+    if (disp?.fundo && c.texto) {
+      const v = piorContraste(c.texto, disp.fundo, base);
+      const chave = `menu/${JSON.stringify(c.texto)}/${JSON.stringify(disp.fundo)}`;
+      if (v < 4.5 && !vistos.has(chave)) { vistos.add(chave); erro("CONTRASTE", `Nomes do menu pouco legíveis (${onde}): contraste ${v.toFixed(1)}:1, mínimo 4.5:1`, "layout.menu.fundo"); }
+    }
     const f = r.foco as { escala: number; borda: { largura: number }; brilho: { intensidade: number } };
     if (!(f.borda.largura >= 2 || f.escala >= 1.05 || f.brilho.intensidade >= 0.4)) {
       erro("FOCO_INVISIVEL", `Foco invisível (${onde}): use borda ≥ 2, escala ≥ 1,05 ou brilho ≥ 0,4`, onde);
     }
+  }
+
+  // `posicao` é do formato antigo: nunca mudou o menu de lugar.
+  const menuTema = ((tema.layout ?? {}) as Record<string, Record<string, unknown>>).menu;
+  if (menuTema && typeof menuTema === "object" && "posicao" in menuTema && !("lugar" in menuTema)) {
+    aviso("MENU_POSICAO", "layout.menu.posicao não muda nada; para mudar o menu de lugar use layout.menu.lugar", "layout.menu.posicao");
   }
 
   // Partículas, piscar, vídeo

@@ -4,12 +4,14 @@
 // Contrato: SaimoPlayer/docs/temas.md.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { montarBarras } from './barras';
+import { cssDasGrades, cssDoMenu, limparDisposicao } from './disposicao';
 export type AppDoTema = 'site' | 'samsung' | 'lg';
-export interface TemaPronto { id: string; tema: any; padroes: Record<string, string>; urls: Record<string, string> }
+export interface TemaPronto { id: string; marca?: string; versao?: string; tema: any; padroes: Record<string, string>; urls: Record<string, string> }
 
 const CHAVE = 'saimo_tema';
 const API = 'https://conta.saimo-tv.com.br';
-const CARTOES = '.channel-card,.tv-card,.tv-canal,.movies-card,.cartao-capa,.cartao-largo,.cartao-radio,.event-card,.ev-cartao,.nov-cartao,.tv-card-wide-inner,.card-info';
+const CARTOES = '.channel-card,.tv-card,.tv-canal,.movies-card,.cartao-capa,.cartao-largo,.cartao-radio,.vod-card-poster,.event-card,.ev-cartao,.nov-cartao,.tv-card-wide-inner,.card-info';
 const BOTOES = '.ajustes-botao,.tv-btn,.tv-settings-item';
 const MENU = '.tv-menu-tab,.navegacao-mobile-item,.barra-abas button';
 /** Nome da aba: o texto, ou o rótulo do botão só com ícone ("Início (Alt+2)"). */
@@ -21,7 +23,45 @@ let estilo: HTMLStyleElement | null = null;
 let tela: HTMLCanvasElement | null = null;
 let fundoEl: HTMLDivElement | null = null;
 let observador: MutationObserver | null = null;
+let desfazerBarras: () => void = () => {};
 let quadro = 0;
+let desenharSamsung: FrameRequestCallback | null = null;
+let conferirDepois = false;
+
+function emVideoSamsung() {
+  return app === 'samsung' && document.documentElement.classList.contains('video-ativo');
+}
+
+// O AVPlay usa um plano nativo. O <video> principal pode estar vazio e o
+// fundo animado ainda ocupar o decodificador da TV por trás da interface.
+export function sincronizarTemaSamsung(): void {
+  if (app !== 'samsung' || !atual) return;
+  const video = emVideoSamsung();
+  const parar = video || document.hidden || document.documentElement.classList.contains('tizen-sem-animacoes');
+  if (fundoEl) {
+    fundoEl.style.display = video ? 'none' : '';
+    const v = fundoEl.querySelector('video');
+    if (v && parar && v.hasAttribute('src')) {
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+    } else if (v && !parar && !v.hasAttribute('src')) {
+      v.src = atual.urls[atual.tema.fundo.video];
+    }
+  }
+  if (tela) tela.style.display = parar ? 'none' : '';
+  if (parar) {
+    cancelAnimationFrame(quadro);
+    quadro = 0;
+  } else if (!quadro && desenharSamsung) {
+    quadro = requestAnimationFrame(desenharSamsung);
+  }
+  textosOriginais.forEach((_, no) => { if (!no.isConnected) textosOriginais.delete(no); });
+  if (conferirDepois && !video && !document.hidden) {
+    conferirDepois = false;
+    conferirTema();
+  }
+}
 const imagens: Record<string, HTMLImageElement> = {};
 
 const base = () => { try { return localStorage.getItem('saimo_conta_api') || API; } catch { return API; } };
@@ -32,20 +72,21 @@ async function json(url: string) {
   return r.json();
 }
 
-export async function galeria(): Promise<{ id: string; nome: string; autor: string }[]> {
+export async function galeria(): Promise<{ id: string; nome: string; autor: string; versao?: string; sha256?: string; marca?: string }[]> {
   return (await json(`${base()}/v1/temas`)).temas;
 }
 
 export function temaEmUso(): string { return atual?.id ?? ''; }
 
 /** Baixa o tema publicado [id] já resolvido para este aparelho e o aplica. */
-export async function usarTema(id: string): Promise<void> {
+export async function usarTema(id: string, aindaVale: () => boolean = () => true): Promise<void> {
   if (!id) { tirar(); return; }
   const memoria = ((navigator as any).deviceMemory || 4) * 1024;
   const j = await json(`${base()}/v1/temas/${id}/aparelho?app=${app}&memoria=${memoria}`);
   const urls: Record<string, string> = {};
   for (const p of j.arquivos as string[]) urls[p] = `${base()}/v1/temas/${id}/f?v=${String(j.sha).slice(0, 10)}&p=${encodeURIComponent(p)}`;
-  aplicar({ id, tema: j.tema, padroes: j.padroes || {}, urls });
+  if (!aindaVale()) return;
+  aplicar({ id, marca: j.marca || j.sha, tema: j.tema, padroes: j.padroes || {}, urls });
 }
 
 /** Aplica um tema pronto (o site também usa com um `.saimo` aberto do aparelho). */
@@ -56,20 +97,52 @@ export function aplicar(t: TemaPronto, guardar = true): void {
   pintar();
   montarFundo();
   montarEfeitos();
+  if (app === 'samsung') sincronizarTemaSamsung();
+  desfazerBarras = montarBarras(t.tema, t.urls, app !== 'site');
+  marcarRota();
   trocarTextos(document.body);
   arrumarMenu();
   observador = new MutationObserver((ms) => {
     for (const m of ms) for (let i = 0; i < m.addedNodes.length; i++) trocarTextos(m.addedNodes[i]);
+    marcarRota();
     arrumarMenu();
   });
   observador.observe(document.body, { childList: true, subtree: true });
+  remedir();
+}
+
+/** O menu mudou de tamanho: quem mede a tela (a cápsula da aba aberta) mede de novo. */
+const remedir = () => { setTimeout(() => window.dispatchEvent(new Event('resize')), 60); };
+
+/** A tela aberta, para o tema mudar só a grade dela. */
+function marcarRota(): void {
+  const rota = location.pathname.split('/')[1] || 'home';
+  if (document.documentElement.getAttribute('data-tema-rota') !== rota) document.documentElement.setAttribute('data-tema-rota', rota);
+}
+
+/** Textos, ícones e ordem do menu que o tema anterior mexeu na página: volta tudo ao original. */
+const textosOriginais = new Map<Node, string>();
+function desfazerNaTela(): void {
+  textosOriginais.forEach((v, n) => { if (n.isConnected) n.nodeValue = v; });
+  textosOriginais.clear();
+  document.querySelectorAll('img[data-tema]').forEach((img) => {
+    const svg = img.parentElement?.querySelector('svg');
+    if (svg) (svg as unknown as HTMLElement).style.display = '';
+    img.remove();
+  });
+  document.querySelectorAll<HTMLElement>(MENU).forEach((aba) => { aba.style.order = ''; aba.style.display = ''; });
 }
 
 function tirar(esquecer = true): void {
   atual = null;
   if (esquecer) try { localStorage.removeItem(CHAVE); } catch { /* ignora */ }
   observador?.disconnect(); observador = null;
+  desfazerNaTela();
+  desfazerBarras(); desfazerBarras = () => {};
+  limparDisposicao();
+  if (esquecer) remedir();
   cancelAnimationFrame(quadro);
+  desenharSamsung = null;
   desligarToques();
   for (const e of [estilo, tela, fundoEl]) e?.parentNode?.removeChild(e);
   estilo = null; tela = null; fundoEl = null;
@@ -139,7 +212,7 @@ function pintar(): void {
   // Telas de fundo liso ficam transparentes para o fundo do tema aparecer.
   const letra = rgbDoTema('texto');
   if (letra) saida.push(`body{color:rgb(${letra[0]})!important}`);
-  saida.push('html,body{background:transparent!important}#root,#app,.tv-screen,.app{background-color:transparent!important;position:relative}.tela{background:transparent!important}');
+  saida.push('html,body{background:transparent!important}#root,#app,.tv-screen,.app{background-color:transparent!important;position:relative}.tela,.movies-page:not(.playing){background:transparent!important}');
   aparencia(saida);
   estilo = document.createElement('style');
   estilo.textContent = saida.join('\n');
@@ -212,7 +285,8 @@ function aparencia(saida: string[]): void {
   vidro('botoes', BOTOES);
   vidro('menu', '.tv-menu-global,.navegacao-mobile,.barra-topo');
   vidro('janelas', '[role="dialog"],.modal,.modal-content');
-  vidro('controlesPlayer', '.tv-osd,.player-controls');
+  // Só as peças: a camada dos controles cobre o vídeo inteiro.
+  vidro('controlesPlayer', '.tv-osd-progress-line,.controls-bottom,.video-glass-controlbar');
 
   const foco = t.foco || {};
   const SELETOR = '.nav-focusable.focused,.nav-focusable:focus,[data-nav].focused,button:focus-visible';
@@ -226,28 +300,11 @@ function aparencia(saida: string[]): void {
   if (partes.length) saida.push(`${SELETOR}{${partes.join(';')}}`, '@keyframes tema-pulso{50%{filter:brightness(1.35)}}');
 
   const menu = t.layout?.menu || {};
-  if (menu.estilo === 'texto') saida.push(`${MENU.split(',').map((s) => `${s} svg,${s} img[data-tema]`).join(',')}{display:none!important}`);
+  if (menu.estilo === 'texto') saida.push(`${MENU.split(',').map((s) => `${s}:not(#menu-tab-ajustes) svg,${s}:not(#menu-tab-ajustes) img[data-tema]`).join(',')}{display:none!important}`);
   if (menu.estilo === 'icones') saida.push('.tv-menu-tab span,.navegacao-mobile-item span{display:none!important}');
 
-  // Cartões ou lista, formato e tamanho das capas.
-  const filmes = secoes.filmes || {};
-  const GRADES = '.movies-grid,.tv-grid,.vod-grid,.cartoes-grade';
-  const CAPAS = '.movies-card,.tv-card,.cartao-capa,.nov-cartao';
-  if (filmes.modo === 'lista' || filmes.modo === 'compacto') {
-    saida.push(`${GRADES}{display:flex!important;flex-direction:column!important}`, `${CAPAS}{display:flex!important;flex-direction:row!important;align-items:center;gap:12px;width:100%!important;height:auto!important}`,
-      `${CAPAS.split(',').map((s) => `${s} img`).join(',')}{width:${filmes.modo === 'compacto' ? 0 : 64}px!important;height:auto!important;flex:0 0 auto}`);
-  } else {
-    const colunas = typeof filmes.colunas === 'number' ? `repeat(${filmes.colunas},1fr)` : filmes.tamanho === 'grande' ? 'repeat(auto-fill,minmax(220px,1fr))' : filmes.tamanho === 'pequeno' ? 'repeat(auto-fill,minmax(110px,1fr))' : '';
-    if (colunas) saida.push(`${GRADES}{grid-template-columns:${colunas}!important}`);
-    const razao: Record<string, string> = { paisagem: '16/9', quadrado: '1/1', circulo: '1/1' };
-    if (razao[filmes.formato]) saida.push(`${CAPAS.split(',').map((s) => `${s} img`).join(',')}{aspect-ratio:${razao[filmes.formato]};height:auto!important;object-fit:cover}`);
-    if (filmes.formato === 'circulo') saida.push(`${CAPAS.split(',').map((s) => `${s} img`).join(',')}{border-radius:50%!important}`);
-  }
-  if (typeof filmes.cantos === 'number') saida.push(`${CAPAS}{border-radius:${filmes.cantos}px!important;overflow:hidden}`);
-  if (filmes.mostrarTitulo === 'nunca') saida.push('.tv-card-title,.movies-card h3,.cartao-capa span{display:none!important}');
-  const vivo = secoes.aoVivo?.modo;
-  if (vivo === 'cartoes') saida.push('.channel-list,.tv-canais{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(180px,1fr))!important;gap:10px}', '.channel-card,.tv-canal{display:flex!important;flex-direction:column!important;height:auto!important;text-align:center}');
-  if (vivo === 'lista') saida.push('.channel-list,.tv-canais{display:flex!important;flex-direction:column!important}', '.channel-card,.tv-canal{flex-direction:row!important;width:100%!important}');
+  // Lugar do menu e medidas das grades.
+  saida.push(...cssDoMenu(menu.disposicao, app !== 'site'), ...cssDasGrades(secoes, app !== 'site'));
 
   const an = t.animacoes || {};
   const vel = an.velocidade === 0 ? 0 : 1 / (an.velocidade || 1);
@@ -293,7 +350,7 @@ function trocarTextos(raiz: Node): void {
     let n: Node | null = raiz.nodeType === 3 ? raiz : w.nextNode();
     while (n) {
       const v = (n.nodeValue || '').trim();
-      if (v && mapa[v]) n.nodeValue = mapa[v];
+      if (v && mapa[v]) { if (!textosOriginais.has(n)) textosOriginais.set(n, n.nodeValue || ''); n.nodeValue = mapa[v]; }
       n = w.nextNode();
     }
   }
@@ -327,6 +384,7 @@ function imagem(url: string | undefined): HTMLImageElement | null {
 
 /** Há vídeo à vista? Então nada é desenhado: nunca por cima de vídeo. */
 function temVideo(): boolean {
+  if (emVideoSamsung()) return true;
   const vs = document.getElementsByTagName('video');
   for (let i = 0; i < vs.length; i++) {
     if (vs[i].getAttribute('data-tema-fundo')) continue;
@@ -465,7 +523,7 @@ function montarEfeitos(): void {
 
   const no = (el: Element | null) => el?.closest?.(`${CARTOES},${BOTOES},${MENU},button,[data-nav]`) || null;
   const disparar = (alvo: Element, gatilho: string) => {
-    if (!atual || temVideo()) return;
+    if (!atual || (app === 'samsung' && !quadro) || temVideo()) return;
     const r = alvo.getBoundingClientRect();
     for (const e of toques) if ((e.gatilho || 'clique') === gatilho) soltos = soltos.concat(estouro(e, r.left + r.width / 2, r.top + r.height / 2)).slice(-200);
     if (acumulo && (acumulo.cairAo || []).indexOf(gatilho === 'foco' ? 'foco' : 'clique') >= 0) {
@@ -592,17 +650,54 @@ function montarEfeitos(): void {
     }
     c.globalAlpha = 1;
   };
+  if (app === 'samsung') desenharSamsung = desenhar;
   quadro = requestAnimationFrame(desenhar);
 }
 
-/** Na abertura: aplica o tema guardado e busca a versão nova em segundo plano. */
+let conferidoEm = 0;
+
+/** "1.10.0" é mais nova que "1.9.3". */
+function maisNova(a: string, b: string): boolean {
+  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
+}
+
+/** Mudou na galeria: baixa e pinta por cima, sem recarregar a página nem parar o vídeo. */
+function conferirTema(): void {
+  const meu = atual;
+  if (!meu || document.hidden || Date.now() - conferidoEm < 5 * 60 * 1000) return;
+  if (emVideoSamsung()) { conferirDepois = true; return; }
+  const podeAtualizar = () => {
+    if (atual !== meu) return false;
+    if (!emVideoSamsung()) return true;
+    conferidoEm = 0;
+    conferirDepois = true;
+    return false;
+  };
+  conferidoEm = Date.now();
+  const id = meu.id.replace('arquivo:', '');
+  galeria().then((lista) => {
+    const t = lista.filter((x) => x.id === id)[0];
+    if (!t || !podeAtualizar()) return;
+    // Aberto de um arquivo: só a versão maior da galeria entra no lugar.
+    const novo = meu.id === id ? (t.marca || t.sha256) !== meu.marca : !!meu.versao && !!t.versao && maisNova(t.versao, meu.versao);
+    if (novo) return usarTema(id, podeAtualizar);
+  }).catch(() => { conferidoEm = 0; });
+}
+
+/** Na abertura: aplica o tema guardado; a versão nova vem em segundo plano. */
 export function iniciarTemaSaimo(qual: AppDoTema): void {
   app = qual;
+  // O tema em uso se atualiza sozinho: ao abrir, ao voltar para a página e a cada 15 minutos.
+  setTimeout(conferirTema, 1500);
+  setInterval(conferirTema, 15 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) conferirTema(); });
   try {
     const t = JSON.parse(localStorage.getItem(CHAVE) || 'null') as TemaPronto | null;
     if (!t) return;
     // Espera as folhas de estilo da primeira tela para pintar tudo.
-    setTimeout(() => { aplicar(t, false); if (!t.id.startsWith('arquivo:')) usarTema(t.id).catch(() => {}); }, 400);
+    setTimeout(() => aplicar(t, false), 400);
   } catch { /* guardado estragado: segue sem tema */ }
 }
 

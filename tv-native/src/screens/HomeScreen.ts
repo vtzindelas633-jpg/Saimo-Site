@@ -235,7 +235,7 @@ export class HomeScreen {
       },
     }));
 
-    this.continueRail.setCards(cards, Platform.altoDesempenhoTizen);
+    this.continueRail.setCards(cards, true);
   }
 
   private renderLiveRailSync() {
@@ -275,7 +275,7 @@ export class HomeScreen {
       };
     });
 
-    this.liveRail.setCards(cards, Platform.altoDesempenhoTizen);
+    this.liveRail.setCards(cards, true);
   }
 
   private loadDestaquesSync() {

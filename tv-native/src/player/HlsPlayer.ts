@@ -4,6 +4,8 @@
  */
 
 import Hls from 'hls.js';
+import { Platform } from '../core/Platform';
+import { Storage } from '../core/Storage';
 import {
   TVPlayerInstance, PlaybackSource, PlayerEvents, AudioTrack, SubtitleTrack,
   ehMidiaProgressiva, configurarXhrHeaders,
@@ -120,9 +122,13 @@ export class HlsPlayer implements TVPlayerInstance {
 
     if (!ehMidiaProgressiva(source.url) && Hls.isSupported()) {
       let retries = 0;
+      // O segundo canal da Multitela usa HlsPlayer diretamente, sem sessão de AVPlay.
+      const baixaLatencia = Boolean(source.isLive) && (this.tizen
+        ? this.tizen.baixaLatencia
+        : !Platform.isTizen || Storage.getPrefs().zeroDelay !== 'off');
       const hls = new Hls({
         enableWorker: false, // Em TVs antigas web workers podem causar overhead de memória
-        lowLatencyMode: Boolean(source.isLive) && (!this.tizen || this.tizen.baixaLatencia),
+        lowLatencyMode: baixaLatencia,
         backBufferLength: source.isLive ? 15 : 60,
         maxBufferSize: 30 * 1000 * 1000,
         maxBufferLength: 20,

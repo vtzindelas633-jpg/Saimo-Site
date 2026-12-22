@@ -4,7 +4,11 @@ import { buildSync } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 
 const codigo = buildSync({
-  entryPoints: [fileURLToPath(new URL('../src/player/PlayerFactory.ts', import.meta.url))],
+  stdin: {
+    contents: "export { PlayerFactory } from './PlayerFactory'; export { HlsPlayer } from './HlsPlayer';",
+    resolveDir: fileURLToPath(new URL('../src/player/', import.meta.url)),
+    loader: 'ts',
+  },
   bundle: true, format: 'cjs', platform: 'node', write: false,
   external: ['hls.js', '../core/Storage', '../core/DiagnosticoTizen', '../core/Platform'],
 }).outputFiles[0].text;
@@ -78,7 +82,7 @@ function simular(t, prefs = {}, plataforma = { isTizen: true }, semAVPlay = fals
     onTracksReady: audio => eventos.push(audio[0]?.language),
   });
   t.after(() => player.destroy());
-  return { player, motores, avplay, hls, video, tempo, diagnostico, falhas, eventos };
+  return { player, motores, avplay, hls, video, tempo, diagnostico, falhas, eventos, HlsPlayer: mod.exports.HlsPlayer };
 }
 
 test('AVPlay só configura em IDLE, respeita o mínimo e separa VOD do ao vivo', async t => {
@@ -322,4 +326,18 @@ test('baixa latência HLS segue Zero Delay ao vivo somente na Samsung', async t 
   assert.equal(hls[1].config.lowLatencyMode, true);
   await player.play({ ...canal, isLive: false });
   assert.equal(hls[2].config.lowLatencyMode, false);
+});
+
+test('segundo canal da Multitela Samsung respeita Zero Delay sem ocupar o AVPlay', async t => {
+  const prefs = { zeroDelay: 'off' };
+  const { video, HlsPlayer, hls, motores } = simular(t, prefs);
+  const segundo = new HlsPlayer(video, {});
+  t.after(() => segundo.destroy());
+  const canal = { url: 'https://exemplo.invalid/canal.m3u8', isLive: true };
+  await segundo.play(canal);
+  assert.equal(hls[0].config.lowLatencyMode, false);
+  prefs.zeroDelay = 'equilibrado';
+  await segundo.play(canal);
+  assert.equal(hls[1].config.lowLatencyMode, true);
+  assert.equal(motores.length, 0);
 });

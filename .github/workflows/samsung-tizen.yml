@@ -41,7 +41,7 @@ jobs:
         working-directory: tv-native
         run: |
           node_modules/.bin/tsc --noEmit --lib ES2019,DOM,DOM.Iterable
-          node --test --test-isolation=none tests/*.mjs
+          (cd .. && node --test --test-isolation=none tests/playerFocus.test.mjs tv-native/tests/*.mjs)
           python3 tests/verificar_wgt.py
       - uses: actions/upload-artifact@v4
         with:

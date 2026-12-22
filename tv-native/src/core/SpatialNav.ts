@@ -6,6 +6,7 @@
 
 import { Platform } from './Platform';
 import { State } from './State';
+import { areaNoQuadro } from '../../../src/temas/disposicao';
 
 export interface NavRect {
   x: number;
@@ -212,7 +213,16 @@ export class SpatialNav {
       // Ponta de uma fileira de uma linha só: para ali. Antes a busca geral achava
       // um cartão "mais à direita" em outra fileira e o foco pulava para ela
       // (segurando a seta, a pessoa atravessava a tela sem querer).
-      if (this.naPontaDaFileira(this.currentElement, dir)) return true;
+      if (this.naPontaDaFileira(this.currentElement, dir)) return this.irAoMenu(dir) || true;
+    }
+
+    // Menu em pé (tema): cima e baixo andam só entre as abas.
+    if ((dir === 'up' || dir === 'down') && this.noMenu() && document.documentElement.getAttribute('data-menu-eixo') === 'vertical') {
+      // A ordem do tema é visual (order): vale quem está logo acima ou abaixo na tela.
+      const abas = this.abasDoMenu().sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+      const v = abas[abas.indexOf(this.currentElement) + (dir === 'up' ? -1 : 1)] || null;
+      if (v) this.focus(v);
+      return true;
     }
 
     // Cima/baixo a partir de uma fileira: vai para a fileira vizinha, no cartão
@@ -248,6 +258,23 @@ export class SpatialNav {
     }
 
     return false;
+  }
+
+  private static abasDoMenu(): HTMLElement[] {
+    const menu = document.querySelector<HTMLElement>('.tv-menu-global');
+    if (!menu || menu.style.display === 'none' || this.trapContainer) return [];
+    return Array.prototype.slice.call(menu.querySelectorAll('[data-nav="true"]')).filter((e: HTMLElement) => e.offsetParent !== null);
+  }
+
+  /** Menu do lado (tema): da ponta da fileira a seta leva à aba mais próxima. */
+  private static irAoMenu(dir: 'left' | 'right'): boolean {
+    const beirada = document.documentElement.getAttribute('data-menu');
+    if (this.noMenu() || !this.currentElement || beirada !== (dir === 'left' ? 'esquerda' : 'direita')) return false;
+    const y = this.getRect(this.currentElement).center.y;
+    const abas = this.abasDoMenu().sort((a, b) => Math.abs(this.getRect(a).center.y - y) - Math.abs(this.getRect(b).center.y - y));
+    if (!abas.length) return false;
+    this.focus(abas[0]);
+    return true;
   }
 
   private static SELETOR = '[data-nav="true"]:not([disabled]):not([data-nav-disabled="true"])';
@@ -493,36 +520,49 @@ export class SpatialNav {
   /** A escala do conteúdo (Acessibilidade > Tamanho): o rect é visual, a rolagem é em px da tela. */
   private static escala(): number {
     const k = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--k'));
-    return k > 0 ? k : 1;
+    // Menu de lado (tema): o conteúdo foi reduzido para caber.
+    return (k > 0 ? k : 1) * areaNoQuadro(0, 0, 1000, 0)[2] / 1000;
   }
 
+  /** A fileira que está andando fica numa camada própria: rolar não redesenha o resto da tela. */
+  private static fileiraSolta: HTMLElement | null = null;
+
   private static scrollToElement(el: HTMLElement) {
+    // Primeiro mede tudo, depois move: alternar os dois fazia a TV refazer as contas da tela várias vezes por tecla.
     const k = this.escala();
-    // 1. Rolagem horizontal no trilho pai (Instantânea a 60 FPS na GPU da TV)
+    const elRect = el.getBoundingClientRect();
     const rail = el.closest<HTMLElement>('.tv-rail-items, .tv-scroll-h, .tv-category-chips');
+    const screen = el.closest<HTMLElement>('.tv-screen-scroll, .tv-scroll-v, .tv-escolha-lista');
+
+    // 1. Rolagem horizontal no trilho pai
+    let esquerda = 0;
     if (rail) {
       const railRect = rail.getBoundingClientRect();
-      const elRect = el.getBoundingClientRect();
-      const targetScroll =
-        rail.scrollLeft + ((elRect.left - railRect.left) - (railRect.width / 2 - elRect.width / 2)) / k;
-      rail.style.scrollBehavior = this.emRajada ? 'auto' : '';
-      rail.scrollLeft = targetScroll;
+      esquerda = rail.scrollLeft + ((elRect.left - railRect.left) - (railRect.width / 2 - elRect.width / 2)) / k;
     }
 
     // 2. Rolagem vertical na tela principal
-    const screen = el.closest<HTMLElement>('.tv-screen-scroll, .tv-scroll-v, .tv-escolha-lista');
+    let topo = 0;
     if (screen && screen.classList.contains('com-hero')) {
       // Com cabeçalho parado no topo: a fileira do item focado sobe até logo abaixo dele.
       const linha = el.closest<HTMLElement>('.tv-rail, .tv-radio-linha, .tv-eventos-linha') ?? el;
       const hero = screen.parentElement?.querySelector<HTMLElement>('.tv-hero-banner');
       const topoUtil = hero ? hero.getBoundingClientRect().bottom : 116 + 314;
-      screen.scrollTop = Math.max(0, screen.scrollTop + (linha.getBoundingClientRect().top - topoUtil) / k);
+      topo = Math.max(0, screen.scrollTop + (linha.getBoundingClientRect().top - topoUtil) / k);
     } else if (screen) {
       const screenRect = screen.getBoundingClientRect();
-      const elRect = el.getBoundingClientRect();
-      const targetScrollY =
-        screen.scrollTop + ((elRect.top - screenRect.top) - (screenRect.height / 2 - elRect.height / 2)) / k;
-      screen.scrollTop = targetScrollY;
+      topo = screen.scrollTop + ((elRect.top - screenRect.top) - (screenRect.height / 2 - elRect.height / 2)) / k;
     }
+
+    if (rail) {
+      if (this.fileiraSolta !== rail) {
+        if (this.fileiraSolta) this.fileiraSolta.style.willChange = '';
+        this.fileiraSolta = rail;
+        if (rail.classList.contains('tv-rail-items')) rail.style.willChange = 'transform';
+      }
+      rail.style.scrollBehavior = this.emRajada ? 'auto' : '';
+      rail.scrollLeft = esquerda;
+    }
+    if (screen) screen.scrollTop = topo;
   }
 }

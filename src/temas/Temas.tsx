@@ -1,4 +1,5 @@
 // /temas (galeria e envio) e /temas/admin (revisão do dono). API: SaimoConta/src/temas.ts.
+import { abrirArquivoDeTema } from './arquivo';
 import { useCallback, useEffect, useState } from 'react';
 import { EntrarComEmail, useConta } from '../conta/ContaSaimo';
 import { CONTA_API, estadoConta } from '../conta/conta';
@@ -54,6 +55,26 @@ function Moldura({ children }: { children: React.ReactNode }) {
 }
 
 const PEDIDO = 'Quero criar um tema para o Saimo TV. Leia o guia anexado, me pergunte cada ponto (nome, cores, fundo, textos, ícones, efeitos, imagens) e no final me entregue o arquivo .saimo.';
+
+/** Testa um .saimo do aparelho aqui no site, sem enviar nada. */
+function TestarArquivo() {
+  const [aviso, setAviso] = useState('');
+  return (
+    <section style={cartao}>
+      <h2>Testar um tema baixado</h2>
+      <p>Escolha um arquivo <b>.saimo</b> do seu computador: o tema vale neste site na hora, sem enviar nada. Para voltar ao normal, use Ajustes › Temas.</p>
+      <label className="ajustes-botao destaque" style={{ justifySelf: 'start', cursor: 'pointer' }}>
+        Escolher arquivo .saimo
+        <input type="file" accept=".saimo" style={{ display: 'none' }} onChange={(e) => {
+          const f = e.target.files?.[0]; e.target.value = '';
+          if (f) abrirArquivoDeTema(f).then(() => setAviso('Tema aplicado.')).catch((x) => setAviso((x as Error).message));
+        }} />
+      </label>
+      <p style={{ opacity: 0.85 }}>Sem um tema à mão? Baixe o <b>Aurora Neon</b>, o tema oficial que usa quase tudo o que o formato permite (vídeo de aurora, cometa, vidro líquido, sons): <a href="/temas/aurora-neon.saimo" download="aurora-neon.saimo" style={{ color: '#4FE3D0', fontWeight: 700 }}>aurora-neon.saimo</a></p>
+      {aviso && <p role="status">{aviso}</p>}
+    </section>
+  );
+}
 
 /** Passo a passo de quem vai criar um tema, com tudo para baixar. */
 function ComoFazer() {
@@ -117,6 +138,7 @@ export default function Temas() {
       <h1>Temas do Saimo TV</h1>
       <p>Um tema muda cores, fundo, textos, ícones e efeitos do Saimo. Não precisa saber programar: uma IA monta o arquivo <b>.saimo</b> com você.</p>
       <ComoFazer />
+      <TestarArquivo />
       {admin && <p><a href="/temas/admin">Revisar temas enviados</a></p>}
       <section style={cartao}>
         <h2>Enviar meu tema</h2>
@@ -189,7 +211,7 @@ export function TemasAdmin() {
           <article key={t.chave} style={cartao}>
             <Capa chave={t.chave!} />
             <b>{t.nome} {t.versao}</b>
-            <span>por {t.autor} · {t.de} · {Math.round(t.bytes / 1024)} KB</span>
+            <span>por {t.autor}{t.de ? ` · ${t.de}` : ''} · {Math.round(t.bytes / 1024)} KB</span>
             <span>{t.descricao}</span>
             {t.avisos?.map((a) => <small key={a}>⚠ {a}</small>)}
             <button className="ajustes-botao" onClick={() => baixar(t.chave!)}>Baixar para testar</button>

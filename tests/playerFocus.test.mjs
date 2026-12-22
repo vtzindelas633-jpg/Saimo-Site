@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildSync } from 'esbuild';
+import { createRequire } from 'node:module';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -155,6 +155,9 @@ function matchesSelector(el, selector) {
     }
     if (part.startsWith('.')) {
       const cls = part.slice(1).split(':')[0];
+      if (part.includes(':not(.recolhido)')) {
+        return el.classList.contains(cls) && !el.classList.contains('recolhido');
+      }
       if (part.includes(':not(.hidden)')) {
         return el.classList.contains(cls) && !el.classList.contains('hidden');
       }
@@ -219,9 +222,19 @@ function pressKey(keyCode, key) {
   return ev;
 }
 
+const requireTv = createRequire(new URL('../tv-native/package.json', import.meta.url));
+const { build } = requireTv('esbuild');
 const outDir = mkdtempSync(join(tmpdir(), 'player-focus-'));
 const bundlePath = join(outDir, 'bundle.mjs');
-buildSync({
+await build({
+  // O Worker das listas cifradas só existe no Vite: aqui entra um vazio.
+  plugins: [{
+    name: 'sem-worker',
+    setup(b) {
+      b.onResolve({ filter: /\?worker&inline$/ }, (a) => ({ path: a.path, namespace: 'sem-worker' }));
+      b.onLoad({ filter: /.*/, namespace: 'sem-worker' }, () => ({ contents: 'export default class {}' }));
+    },
+  }],
   stdin: {
     contents: `
       export { SpatialNav } from './tv-native/src/core/SpatialNav.ts';
@@ -241,7 +254,8 @@ buildSync({
 
 const { SpatialNav, PlayerScreen, State } = await import(bundlePath);
 
-test('PlayerScreen: seta para baixo foca primeiro na barra de progresso, depois nos botões, e setas laterais nos botões NUNCA avançam ou voltam o vídeo', () => {
+test('PlayerScreen: seta para baixo foca primeiro na barra de progresso, depois nos botões, e setas laterais nos botões NUNCA avançam ou voltam o vídeo', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
   SpatialNav.init();
   const seeks = [];
   let playToggled = 0;
@@ -280,15 +294,18 @@ test('PlayerScreen: seta para baixo foca primeiro na barra de progresso, depois 
 
   pressKey(37, 'ArrowLeft');
   assert.equal(SpatialNav.getCurrent()?.id, 'osd-seekbar', 'Foco permanece na barra de progresso após ArrowLeft');
+  t.mock.timers.tick(349);
+  assert.deepEqual(seeks, [110], 'O segundo salto aguarda o fim da rajada');
+  t.mock.timers.tick(1);
   assert.deepEqual(seeks, [110, 100], 'ArrowLeft na barra de progresso deve voltar -10s');
 
   // 3) Com a barra de progresso em foco, apertar PARA BAIXO desce para as opções de baixo (#osd-btn-play):
   pressKey(40, 'ArrowDown');
-  assert.equal(SpatialNav.getCurrent()?.id, 'osd-btn-play', 'Segundo ArrowDown deve descer da barra para o primeiro botão (#osd-btn-play)');
+  assert.equal(SpatialNav.getCurrent()?.id, 'osd-btn-play', 'Segundo ArrowDown deve descer da barra para o botão central (#osd-btn-play)');
   assert.equal(seeks.length, 2, 'Descer para os botões não deve alterar o tempo do vídeo');
 
   // 4) Com o foco nas opções de baixo, DIREITA e ESQUERDA devem APENAS navegar entre os botões e NUNCA avançar/voltar o vídeo!
-  const expectedOrder = ['osd-btn-rew', 'osd-btn-fwd', 'osd-btn-audio', 'osd-btn-sub', 'osd-btn-src'];
+  const expectedOrder = ['osd-btn-fwd', 'osd-btn-sub', 'osd-btn-audio', 'osd-btn-mais'];
   for (const expectedId of expectedOrder) {
     pressKey(39, 'ArrowRight');
     assert.equal(SpatialNav.getCurrent()?.id, expectedId, `ArrowRight deve mover foco para ${expectedId}`);
@@ -297,11 +314,11 @@ test('PlayerScreen: seta para baixo foca primeiro na barra de progresso, depois 
 
   // Tentar ir mais para a direita no último botão: mantém no último botão e NÃO avança o vídeo
   pressKey(39, 'ArrowRight');
-  assert.equal(SpatialNav.getCurrent()?.id, 'osd-btn-src', 'ArrowRight no último botão mantém foco nele');
+  assert.equal(SpatialNav.getCurrent()?.id, 'osd-btn-mais', 'ArrowRight no último botão mantém foco nele');
   assert.equal(seeks.length, 2, 'ArrowRight no último botão NÃO PODE avançar o vídeo!');
 
   // Voltar para a esquerda por todos os botões até o primeiro:
-  const reverseOrder = ['osd-btn-sub', 'osd-btn-audio', 'osd-btn-fwd', 'osd-btn-rew', 'osd-btn-play'];
+  const reverseOrder = ['osd-btn-audio', 'osd-btn-sub', 'osd-btn-fwd', 'osd-btn-play', 'osd-btn-rew', 'osd-btn-inicio'];
   for (const expectedId of reverseOrder) {
     pressKey(37, 'ArrowLeft');
     assert.equal(SpatialNav.getCurrent()?.id, expectedId, `ArrowLeft deve mover foco para ${expectedId}`);
@@ -310,11 +327,12 @@ test('PlayerScreen: seta para baixo foca primeiro na barra de progresso, depois 
 
   // Tentar ir mais para a esquerda no primeiro botão: mantém no primeiro botão e NÃO volta o vídeo
   pressKey(37, 'ArrowLeft');
-  assert.equal(SpatialNav.getCurrent()?.id, 'osd-btn-play', 'ArrowLeft no primeiro botão mantém foco nele');
+  assert.equal(SpatialNav.getCurrent()?.id, 'osd-btn-inicio', 'ArrowLeft no primeiro botão mantém foco nele');
   assert.equal(seeks.length, 2, 'ArrowLeft no primeiro botão NÃO PODE voltar o vídeo!');
 
   // 5) Apertar PARA CIMA em qualquer botão de baixo deve voltar o foco para a barra de progresso (#osd-seekbar):
   pressKey(39, 'ArrowRight'); // vai para osd-btn-rew
+  pressKey(39, 'ArrowRight'); // vai para osd-btn-play
   pressKey(39, 'ArrowRight'); // vai para osd-btn-fwd
   assert.equal(SpatialNav.getCurrent()?.id, 'osd-btn-fwd');
   pressKey(38, 'ArrowUp');

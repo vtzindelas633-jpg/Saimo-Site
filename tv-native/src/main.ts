@@ -46,7 +46,7 @@ import { AddonsScreen } from './screens/AddonsScreen';
 import { DoacaoScreen } from './screens/DoacaoScreen';
 import { NovelinhaScreen } from './screens/NovelinhaScreen';
 import { iniciarTema } from '../../src/plataforma/tema';
-import { iniciarTemaSaimo } from '../../src/temas/tela';
+import { iniciarTemaSaimo, sincronizarTemaSamsung } from '../../src/temas/tela';
 import { iniciarConnectTv } from './core/ConnectTv';
 import { PerfisScreen } from './screens/PerfisScreen';
 import { iniciarConta } from '../../src/conta/conta';
@@ -73,6 +73,7 @@ class SaimoTVApp {
         Platform.altoDesempenhoTizen = prefs.altoDesempenhoTizen;
         classes.toggle('tizen-alto-desempenho', prefs.altoDesempenhoTizen);
         classes.toggle('tizen-sem-animacoes', prefs.semAnimacoesTizen);
+        sincronizarTemaSamsung();
       };
       atualizarDesempenho();
       window.addEventListener('desempenho-tizen', atualizarDesempenho);
@@ -113,6 +114,7 @@ class SaimoTVApp {
 
     if (Platform.isTizen || Platform.isWebOS) {
       document.addEventListener('visibilitychange', () => {
+        if (Platform.isTizen) sincronizarTemaSamsung();
         if (document.hidden) { State.emit('app-oculto'); player.suspender?.(); }
         else {
           player.retomar?.();
@@ -183,6 +185,8 @@ class SaimoTVApp {
     window.addEventListener('keydown', (e) => this.handleGlobalKeyDown(e), true);
 
     iniciarTema();
+    // Tema .saimo escolhido: volta ao abrir o app, resolvido para esta TV.
+    iniciarTemaSaimo(Platform.isWebOS ? 'lg' : 'samsung');
     // Saimo Connect: o celular manda abrir o Saimo na TV e a TV se liga a ele.
     iniciarConnectTv();
     // Liberar ou bloquear o adulto muda a lista de canais: o cache foi montado
@@ -242,6 +246,7 @@ class SaimoTVApp {
     const comVideo = nextScreen === 'live' || nextScreen === 'player';
     document.documentElement.classList.toggle('video-ativo', comVideo);
     document.body.classList.toggle('video-ativo', comVideo);
+    if (Platform.isTizen) sincronizarTemaSamsung();
 
     const nextInstance = this.screens.get(nextScreen);
     if (nextInstance && typeof nextInstance.enter === 'function') {

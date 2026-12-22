@@ -18,6 +18,8 @@ import { Rail, CardModel } from '../components/Rail';
 import { SpatialNav } from '../core/SpatialNav';
 import { Escolha, OpcaoEscolha } from '../components/Escolha';
 import { icone } from '../components/Icones';
+import { darAVez, emFatias, ordenarPor, semAcento, semAno } from '../core/fatias';
+import { ehKids } from '../../../src/perfis/kids';
 
 export type CategoryFilter = 'todos' | 'listas' | 'filmes' | 'series' | 'animes' | 'doramas' | 'novelas' | 'kids' | 'novelinhas';
 
@@ -65,6 +67,18 @@ const ORDENS: { id: Ordem; rotulo: string }[] = [
 const POR_FILEIRA = 24;
 const MAX_FILEIRAS = 10;
 
+const popularidade = (v: VODItem) => Api.detalheDe(v)?.popularidade || 0;
+/** O mesmo título cadastrado duas vezes (com e sem o ano no nome) conta uma vez só. */
+const semRepetir = () => {
+  const vistos = new Set<string>();
+  return (v: VODItem) => {
+    const chave = `${v.isSeries ? 's' : 'f'}|${v.tmdbId || semAno(v.title).toLowerCase()}`;
+    if (vistos.has(chave)) return false;
+    vistos.add(chave);
+    return true;
+  };
+};
+
 export class OnDemandScreen {
   private element: HTMLElement;
   private scrollContainer: HTMLElement;
@@ -79,9 +93,19 @@ export class OnDemandScreen {
   private escolha = new Escolha();
   private filtros: Filtros = { genero: '', anos: null, rotuloAnos: '', idade: null, nota: 0, pais: '', colecao: '', rotuloColecao: '', vistos: 0, origem: '', rotuloOrigem: '', ordem: 'destaques' };
   private geracao = 0;
+  private entrada = 0;
+  private colecoesPendentes = false;
+  private categoriaPendente = false;
   /** Categoria escolhida na aba Minhas listas ('' = uma fileira por categoria). */
   private catLista = '';
   private qtdLista = -1;
+  /** O que as fileiras na tela mostram. Igual na volta: ficam como estão, sem refazer nada. */
+  private montada = '';
+  private listaMontada: VODItem[] | null = null;
+  /** Cartão que abriu a ficha: o Voltar dela devolve o foco a ele. */
+  private cartaoAberto: HTMLElement | null = null;
+  /** Fileiras de coleção já calculadas, por aba. */
+  private colecoesProntas: { [aba: string]: { de: VODItem[]; filas: { titulo: string; itens: VODItem[] }[] } } = {};
 
   constructor() {
     this.element = document.createElement('div');
@@ -95,14 +119,25 @@ export class OnDemandScreen {
     this.heroBanner = new HeroBanner();
     this.element.appendChild(this.heroBanner.getElement());
 
+    // Ao abrir a ficha, mantém o cartão para o Voltar imediato. Se a pessoa
+    // seguir para o player ou sair pelo menu, libera as capas e as fileiras.
+    if (Platform.isTizen) State.on('screen-changed', ({ screen }) => {
+      if (Platform.altoDesempenhoTizen && this.cartaoAberto && screen !== 'ficha' && screen !== 'ondemand') {
+        this.liberarFileiras();
+      }
+    });
     State.on('extras-unlocked', () => this.listaMudou());
     State.on('addons-changed', () => {
       Api.invalidateDestaquesCache();
       this.isLoaded = false;
       this.dynamicRails = [];
+      this.montada = '';
       if (!this.element.classList.contains('hidden')) {
         this.filterAndPopulateRails();
-        Api.fetchDestaques(true).then(() => this.filterAndPopulateRails()).catch(() => {});
+        const entrada = this.entrada;
+        Api.fetchDestaques(true).then(() => {
+          if (entrada === this.entrada) this.filterAndPopulateRails();
+        }).catch(() => {});
       }
     });
 
@@ -184,7 +219,9 @@ export class OnDemandScreen {
   }
 
   private async escolherGenero() {
+    const entrada = this.entrada;
     const todos = await Api.fetchFichas();
+    if (entrada !== this.entrada) return;
     const generos = new Set<string>();
     for (const v of todos) for (const g of v.genres) if (g && !/^\d+$/.test(g)) generos.add(g);
     const lista = [...generos].sort((a, b) => a.localeCompare(b));
@@ -220,7 +257,9 @@ export class OnDemandScreen {
   }
 
   private async escolherPais() {
+    const entrada = this.entrada;
     const mapa = await Api.fetchDetalhes();
+    if (entrada !== this.entrada) return;
     const conta: Record<string, number> = {};
     mapa.forEach((d) => { if (d.pais) conta[d.pais] = (conta[d.pais] || 0) + 1; });
     const paises = Object.keys(conta).filter((c) => conta[c] >= 30).sort((a, b) => conta[b] - conta[a]);
@@ -232,13 +271,18 @@ export class OnDemandScreen {
 
   /** Franquias, estúdios e canais, temas: Marvel, DC, Star Wars, Pixar, Netflix... */
   private async escolherColecao() {
+    const entrada = this.entrada;
     const [lista, todos] = await Promise.all([Api.fetchColecoes(), Api.fetchFichas()]);
+    if (entrada !== this.entrada) return;
     if (!lista.length) {
       this.abrirEscolha('Coleção', 'colecao', [{ rotulo: 'Ainda não há coleções neste acervo', marcada: false, aplicar: () => {} }]);
       return;
     }
     const conta = new Map<string, number>();
-    for (const v of todos) for (const c of lista) if (Api.temColecao(v, c.id)) conta.set(c.id, (conta.get(c.id) || 0) + 1);
+    const inteiro = await emFatias(todos, (v) => {
+      for (const id of Api.colecoesDe(v)) conta.set(id, (conta.get(id) || 0) + 1);
+    }, () => entrada === this.entrada);
+    if (!inteiro || entrada !== this.entrada) return;
     const opcoes: OpcaoEscolha[] = [{
       rotulo: 'Todas', marcada: !this.filtros.colecao,
       aoEscolher: () => { this.filtros.colecao = ''; this.filtros.rotuloColecao = ''; this.aplicarFiltros('colecao'); },
@@ -320,7 +364,7 @@ export class OnDemandScreen {
     else if (CATEGORIA_DA_ABA[cat]) base = base.filter((v) => Api.temCategoria(v, CATEGORIA_DA_ABA[cat]!));
     const anoDe = (v: VODItem) => Api.detalheDe(v)?.ano || parseInt((v.title.match(/\((\d{4})\)\s*$/) || [])[1] || v.year || '0', 10) || 0;
     const assistidos = Storage.getAssistidos();
-    let lista = base.filter((v) => {
+    const passa = (v: VODItem) => {
       if (!v.poster) return false;
       if (f.genero && !v.genres.includes(f.genero)) return false;
       const d = Api.detalheDe(v);
@@ -331,22 +375,17 @@ export class OnDemandScreen {
       if (f.colecao && !Api.temColecao(v, f.colecao)) return false;
       if (f.vistos !== 0 && assistidos.has(Storage.chaveAssistido(v.title, v.isSeries)) !== (f.vistos === 1)) return false;
       return true;
-    });
-    const nome = (v: VODItem) => v.title.toLowerCase();
-    if (f.ordem === 'az') lista.sort((a, b) => nome(a).localeCompare(nome(b)));
-    else if (f.ordem === 'melhores') lista.sort((a, b) => (Api.detalheDe(b)?.nota || 0) - (Api.detalheDe(a)?.nota || 0));
-    else if (f.ordem === 'novos') lista.sort((a, b) => anoDe(b) - anoDe(a));
-    else lista.sort((a, b) => (Api.detalheDe(b)?.popularidade || 0) - (Api.detalheDe(a)?.popularidade || 0));
+    };
+    let lista: VODItem[] = [];
+    const atual = () => geracao === this.geracao;
+    if (!(await emFatias(base, (v) => { if (passa(v)) lista.push(v); }, atual)) || !atual()) return;
+    if (f.ordem === 'az') lista = ordenarPor(lista, (v) => semAcento(v.title));
+    else if (f.ordem === 'melhores') lista = ordenarPor(lista, (v) => Api.detalheDe(v)?.nota || 0, true);
+    else if (f.ordem === 'novos') lista = ordenarPor(lista, anoDe, true);
+    else lista = ordenarPor(lista, popularidade, true);
+    lista = lista.filter(semRepetir());
 
-    // O mesmo título cadastrado duas vezes (com e sem o ano no nome) aparece uma vez só.
-    const vistos = new Set<string>();
-    lista = lista.filter((v) => {
-      const chave = `${v.isSeries ? 's' : 'f'}|${v.tmdbId || v.title.replace(/\s*\(\d{4}\)\s*$/, '').toLowerCase()}`;
-      if (vistos.has(chave)) return false;
-      vistos.add(chave);
-      return true;
-    });
-
+    this.montada = todos.length ? this.assinatura() : '';
     this.railsContainer.innerHTML = '';
     if (lista.length === 0) {
       this.railsContainer.innerHTML = '<div class="tv-filtro-aviso">Nenhum título com esses filtros. Tente afrouxar algum deles.</div>';
@@ -408,6 +447,7 @@ export class OnDemandScreen {
   }
 
   enter() {
+    const entrada = this.entrada;
     this.element.classList.remove('hidden');
     // A Origem depende das listas e addons de agora (podem ter mudado nos Ajustes).
     this.renderFiltros();
@@ -423,19 +463,20 @@ export class OnDemandScreen {
     // 2. Foca no chip da categoria ativa imediatamente
     const activeChip = this.filterBar.querySelector<HTMLElement>(`#chip-${this.currentFilter}`) ||
                        this.filterBar.querySelector<HTMLElement>('.tv-btn');
-    if (activeChip) {
-      SpatialNav.focus(activeChip);
-    }
+    const deVolta = State.previousScreen === 'ficha' ? this.cartaoAberto : null;
+    this.cartaoAberto = null;
+    if (deVolta && this.railsContainer.contains(deVolta)) SpatialNav.focus(deVolta);
+    else if (activeChip) SpatialNav.focus(activeChip);
 
     // Filmes e séries das listas do usuário (Minhas listas): lidos do aparelho e
     // atualizados a cada 12 h. Só redesenha se a quantidade mudou.
-    ListaVod.carregar().then(() => this.listaMudou()).catch(() => {});
+    ListaVod.carregar().then(() => { if (entrada === this.entrada) this.listaMudou(); }).catch(() => {});
 
     // 3. Atualização não bloqueante em background se necessário
     if (!this.isLoaded || Api.getCachedDestaquesSync().length === 0) {
       this.isLoaded = true;
       Api.fetchDestaques().then((destaques) => {
-        if (destaques && destaques.length > 0) {
+        if (entrada === this.entrada && destaques && destaques.length > 0) {
           this.filterAndPopulateRails();
         }
       }).catch(() => {});
@@ -445,14 +486,26 @@ export class OnDemandScreen {
   leave() {
     this.element.classList.add('hidden');
     if (Platform.isTizen) {
+      this.entrada++;
       this.geracao++;
       this.heroBanner.liberarFundo();
+      if (this.categoriaPendente) this.montada = '';
       if (this.escolha.aberta()) this.escolha.fechar();
     }
-    if (Platform.altoDesempenhoTizen) {
-      this.railsContainer.textContent = '';
-      this.dynamicRails = [];
+    if (Platform.isTizen && !(State.currentScreen === 'ficha' && this.cartaoAberto)) {
+      this.montada = '';
+      if (Platform.altoDesempenhoTizen) this.liberarFileiras();
     }
+  }
+
+  private liberarFileiras() {
+    this.railsContainer.textContent = '';
+    this.dynamicRails = [];
+    this.cartaoAberto = null;
+    this.listaMontada = null;
+    this.montada = '';
+    this.colecoesProntas = {};
+    this.colecoesPendentes = false;
   }
 
   private listaMudou() {
@@ -559,8 +612,29 @@ export class OnDemandScreen {
     }
   }
 
+  /** Tudo de que as fileiras dependem, em poucas letras. */
+  private assinatura(): string {
+    const filas = Api.getCachedDestaquesSync();
+    return JSON.stringify([
+      this.currentFilter, this.filtros, this.catLista, ehKids(), Api.detalhesProntos(), Api.versaoDoAcervo,
+      this.filtros.vistos ? Storage.getAssistidos().size : 0,
+      Addons.enabledList().map((a) => a.id),
+      filas.map((f) => f.titulo + f.itens.map((i) => i.id).join()),
+    ]);
+  }
+
   private filterAndPopulateRails() {
     if (Platform.isTizen && this.element.classList.contains('hidden')) return;
+    const chave = this.assinatura();
+    const daLista = ListaVod.itens();
+    // As novelinhas mudam com o que foi visto: essas sempre se refazem.
+    if (chave === this.montada && daLista === this.listaMontada && this.currentFilter !== 'novelinhas' && this.railsContainer.childElementCount) {
+      if (Platform.isTizen && this.cartaoAberto && this.colecoesPendentes) void this.fileirasDeColecoes();
+      return;
+    }
+    this.colecoesPendentes = this.categoriaPendente = false;
+    this.montada = chave;
+    this.listaMontada = daLista;
     if (this.filtrando()) {
       this.mostrarResultados();
       return;
@@ -651,29 +725,54 @@ export class OnDemandScreen {
 
   /** Fileiras das coleções mais marcantes (Marvel, DC, Star Wars, Pixar, Netflix...) no fim da aba. */
   private async fileirasDeColecoes() {
+    this.colecoesPendentes = true;
     const geracao = this.geracao;
     const aba = this.currentFilter;
+    const atual = () => geracao === this.geracao && aba === this.currentFilter;
+    // Primeiro a tela abre e o controle responde; o acervo inteiro vem depois.
+    await darAVez(700);
+    if (!atual()) return;
     const [lista, todos] = await Promise.all([Api.fetchColecoes(), Api.fetchFichas(), Api.fetchDetalhes()]);
-    if (geracao !== this.geracao || aba !== this.currentFilter || !lista.length) return;
-    const base = todos.filter((v) => v.poster && (aba === 'todos' || (aba === 'series') === v.isSeries));
-    const porGrupo: Record<string, number> = {};
-    const limite: Record<string, number> = { Franquias: 12, 'Estúdios e canais': 6, Temas: 4 };
-    for (const c of lista) {
-      if ((porGrupo[c.grupo] || 0) >= (limite[c.grupo] ?? 4)) continue;
-      const vistos = new Set<string>();
-      const itens = base.filter((v) => Api.temColecao(v, c.id)).filter((v) => {
-        const k = `${v.isSeries ? 's' : 'f'}|${v.tmdbId || v.title.toLowerCase()}`;
-        if (vistos.has(k)) return false;
-        vistos.add(k);
-        return true;
-      }).sort((a, b) => (Api.detalheDe(b)?.popularidade || 0) - (Api.detalheDe(a)?.popularidade || 0));
-      if (itens.length < 6) continue;
-      porGrupo[c.grupo] = (porGrupo[c.grupo] || 0) + 1;
-      const rail = new Rail(esc(c.rotulo), false);
-      rail.setCards(this.mapCards(itens.slice(0, POR_FILEIRA)), true);
-      this.railsContainer.appendChild(rail.getElement());
+    if (!atual()) return;
+    if (!lista.length || !todos.length) { this.montada = ''; return; } // sem rede: tenta de novo na volta
+    let pronto = this.colecoesProntas[aba];
+    if (!pronto || pronto.de !== todos) {
+      // Uma passada só pelo acervo, separando cada título nas coleções dele.
+      const porColecao = new Map<string, VODItem[]>();
+      const inteiro = await emFatias(todos, (v) => {
+        if (!v.poster || !(aba === 'todos' || (aba === 'series') === v.isSeries)) return;
+        for (const id of Api.colecoesDe(v)) {
+          const l = porColecao.get(id);
+          if (l) l.push(v); else porColecao.set(id, [v]);
+        }
+      }, atual);
+      if (!inteiro) return;
+      const porGrupo: Record<string, number> = {};
+      const limite: Record<string, number> = { Franquias: 12, 'Estúdios e canais': 6, Temas: 4 };
+      const filas: { titulo: string; itens: VODItem[] }[] = [];
+      for (const c of lista) {
+        if ((porGrupo[c.grupo] || 0) >= (limite[c.grupo] ?? 4)) continue;
+        const itens = ordenarPor((porColecao.get(c.id) || []).filter(semRepetir()), popularidade, true);
+        await darAVez();
+        if (Platform.isTizen && !atual()) return;
+        if (itens.length < 6) continue;
+        porGrupo[c.grupo] = (porGrupo[c.grupo] || 0) + 1;
+        filas.push({ titulo: esc(c.rotulo), itens: itens.slice(0, POR_FILEIRA) });
+      }
+      pronto = this.colecoesProntas[aba] = { de: todos, filas };
+      if (!atual()) return;
+    }
+    // Todas de uma vez: a TV refaz o desenho uma vez só.
+    const pedaco = document.createDocumentFragment();
+    for (const f of pronto.filas) {
+      const rail = new Rail(f.titulo, false);
+      rail.setCards(this.mapCards(f.itens), true);
+      pedaco.appendChild(rail.getElement());
       this.dynamicRails.push(rail);
     }
+    this.railsContainer.appendChild(pedaco);
+    this.colecoesPendentes = false;
+    this.montada = this.assinatura();
   }
 
   /**
@@ -683,6 +782,7 @@ export class OnDemandScreen {
    */
   private async mostrarCategoria(aba: CategoryFilter, allFilas: DestaqueFila[]) {
     const geracao = this.geracao;
+    this.categoriaPendente = true;
     const categoria = CATEGORIA_DA_ABA[aba]!;
     this.railsContainer.innerHTML = '';
     this.dynamicRails = [];
@@ -698,16 +798,13 @@ export class OnDemandScreen {
     }
     const [todos] = await Promise.all([Api.fetchFichas(), Api.fetchDetalhes(), Api.fetchCategorias()]);
     if (geracao !== this.geracao || this.currentFilter !== aba) return;
-    const vistos = new Set<string>();
-    const lista = todos
-      .filter((v) => v.poster && Api.temCategoria(v, categoria))
-      .filter((v) => {
-        const chave = `${v.isSeries ? 's' : 'f'}|${v.tmdbId || v.title.replace(/\s*\(\d{4}\)\s*$/, '').toLowerCase()}`;
-        if (vistos.has(chave)) return false;
-        vistos.add(chave);
-        return true;
-      })
-      .sort((a, b) => (Api.detalheDe(b)?.popularidade || 0) - (Api.detalheDe(a)?.popularidade || 0));
+    const atual = () => geracao === this.geracao && this.currentFilter === aba;
+    const daCategoria: VODItem[] = [];
+    const inteiro = await emFatias(todos, (v) => { if (v.poster && Api.temCategoria(v, categoria)) daCategoria.push(v); }, atual);
+    if (!inteiro || !atual()) return;
+    const lista = ordenarPor(daCategoria.filter(semRepetir()), popularidade, true);
+    this.categoriaPendente = false;
+    this.montada = lista.length ? this.assinatura() : '';
     if (lista.length === 0) {
       if (!this.dynamicRails.length) {
         this.railsContainer.innerHTML = '<div class="tv-filtro-aviso">Nenhum título nesta categoria ainda.</div>';
@@ -729,7 +826,7 @@ export class OnDemandScreen {
       .slice(0, MAX_FILEIRAS)
       .map(([g]) => g);
     for (const g of generos) fileiras.push({ titulo: g, itens: lista.filter((v) => v.genres.includes(g)).slice(0, POR_FILEIRA) });
-    const az = [...lista].sort((a, b) => a.title.localeCompare(b.title)).slice(0, 35);
+    const az = ordenarPor(lista, (v) => semAcento(v.title)).slice(0, 35);
     fileiras.push({ titulo: 'Explorar de A a Z', itens: az });
     for (const f of fileiras) {
       if (f.itens.length < 4) continue;
@@ -793,10 +890,12 @@ export class OnDemandScreen {
       id: `ondemand_${item.id}`,
       title: item.title,
       subtitle: item.year ? `${item.year} · ${item.isSeries ? 'Série' : 'Filme'}` : (item.isSeries ? 'Série' : 'Filme'),
-      image: item.poster,
+      // No tamanho do cartão: a capa de 500 px gastava o dobro de memória para nada.
+      image: item.poster ? item.poster.replace('/t/p/w500/', '/t/p/w342/') : item.poster,
       badge: item.year || (item.isSeries ? 'SÉRIE' : '4K'),
       badgeColor: item.isSeries ? '#7aa2ff' : '#4fe3d0',
       onClick: () => {
+        this.cartaoAberto = SpatialNav.getCurrent();
         State.setScreen('ficha', { vod: item });
       },
       onFocus: () => {

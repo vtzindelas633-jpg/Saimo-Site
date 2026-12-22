@@ -1,11 +1,11 @@
 # Saimo TV para Samsung TU8000
 
-Base oficial [3.9.0](https://github.com/SaimoTV/saimo-downloads/releases/tag/v3.9.0), código em `90b2d8e`. A variante deste fork mantém o identificador `SaimoTV001.SaimoTV` e o requisito Tizen 5.5. A montagem é a completa, sem a opção de loja.
+Base oficial [3.11.1](https://github.com/SaimoTV/saimo-downloads/releases/tag/v3.11.1), código em `cb23b88`. A variante deste fork mantém o identificador `SaimoTV001.SaimoTV` e o requisito Tizen 5.5. A montagem é a completa, sem a opção de loja.
 
 ## Instalação pelo celular
 
 1. Na release deste fork, baixe **SaimoTV-Samsung.wgt**. O arquivo de código-fonte e o ZIP do Actions não são instaláveis. Se o painel aceitar URL, use o endereço do arquivo WGT.
-2. Use um instalador de confiança que assine o WGT para a TV. O WGT oficial 3.9.0 e o deste fork são distribuídos sem os arquivos de assinatura. Um painel que só transfere arquivos não resolve a assinatura. A compatibilidade depende do painel e do firmware.
+2. Use um instalador de confiança que assine o WGT para a TV. O WGT deste fork é distribuído sem os arquivos de assinatura. Um painel que só transfere arquivos não resolve a assinatura. A compatibilidade depende do painel e do firmware.
 3. Prefira a opção de atualizar o app existente com o mesmo certificado de autor. Se o painel pedir para desinstalar, pare e confira o backup dos dados e o certificado. Uma reinstalação pode apagar as configurações locais.
 
 A [documentação Samsung](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/creating-certificates.html) descreve o perfil com certificado de autor e certificado de distribuidor associado ao DUID da TV. Nenhuma chave privada ou senha de certificado é usada no fluxo público deste fork.

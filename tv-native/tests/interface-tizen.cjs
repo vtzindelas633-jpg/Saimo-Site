@@ -66,15 +66,27 @@ async function verificar(browser, samsung) {
     }
     await page.locator('#setting-semAnimacoesTizen').click();
     await page.locator('#setting-diagnosticoTizen').click();
+    await page.evaluate(() => localStorage.setItem('saimo_tema', JSON.stringify({
+      id: 'teste', tema: { fundo: { video: 'fundo' } }, padroes: {}, urls: { fundo: 'https://teste.invalid/fundo.mp4' },
+    })));
     await page.reload();
     await page.locator('html.tizen-sem-animacoes.tizen-alto-desempenho').waitFor();
+    const fundo = page.locator('video[data-tema-fundo]');
+    await fundo.waitFor({state:'attached'});
+    assert.equal(await fundo.getAttribute('src'), null);
+    await ajustes();
+    await page.locator('#setting-semAnimacoesTizen').click();
+    assert.equal(await fundo.getAttribute('src'), 'https://teste.invalid/fundo.mp4');
     const prefs = await page.evaluate(() => JSON.parse(localStorage.getItem('saimo_tv_prefs')));
     assert.equal(prefs.zeroDelay,'agressivo');
     assert.equal(prefs.audioInteligente,false);
     assert.equal(prefs.zeroDelayVodTizen,false);
     await page.locator('[data-tab-id="ao_vivo"]').click();
     await page.getByText(/AVPlay.*1920 × 1080.*Reproduzindo/).waitFor();
+    assert.equal(await fundo.getAttribute('src'), null);
+    assert.equal(await fundo.isVisible(), false);
     await page.locator('[data-tab-id="inicio"]').click();
+    assert.equal(await fundo.getAttribute('src'), 'https://teste.invalid/fundo.mp4');
     await page.locator('#diagnostico-tizen').waitFor({state:'detached'});
     const calls = await page.evaluate(() => window.calls);
     assert.deepEqual(calls,['open',['IDLE','PLAYER_BUFFER_SIZE_IN_SECOND',4],['IDLE','PLAYER_BUFFER_SIZE_IN_SECOND',4],'close']);
