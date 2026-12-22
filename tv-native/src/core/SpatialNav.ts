@@ -115,6 +115,10 @@ export class SpatialNav {
     }
     const key = e.keyCode;
 
+    // Deixe o teclado mover o cursor dentro do nome sem saltar para outro controle.
+    if (Platform.isTizen && (key === 37 || key === 39) &&
+        document.activeElement?.id === 'perfil-nome') return false;
+
     // Digitando num campo: "Concluído"/OK do teclado da TV (13, 65376) fecha o teclado e desce
     // para o próximo item; "Cancelar" (65385) só fecha o teclado.
     const digitando = document.activeElement as HTMLElement | null;

@@ -15,6 +15,8 @@ async function verificar(browser, samsung) {
       if (url.pathname.includes('$WEBAPIS')) return route.fulfill({contentType:'text/javascript', body:''});
       return route.fulfill({path: path.join(raiz, url.pathname)});
     }
+    if (url.pathname === '/v1/temas') return route.fulfill({json:{temas:[{id:'azul',nome:'Azul',autor:'TV'}]}});
+    if (url.pathname === '/v1/temas/azul/aparelho') return route.fulfill({json:{tema:{},arquivos:[],sha:'123'}});
     pedidos.push(url.pathname);
     if (url.pathname === '/catalogo.txt') {
       return route.fulfill({contentType:'text/plain', body: 'Canal: Teste\nFonte: https://teste.invalid/live.m3u8\n'});
@@ -50,6 +52,41 @@ async function verificar(browser, samsung) {
     await page.locator('#setting-grupo-reproducao').click();
     await page.locator('#setting-regionais.nav-focused').waitFor();
   };
+  if (samsung) {
+    const tecla = k => page.keyboard.press(k);
+    await page.locator('[data-tab-id="ajustes"]').click();
+    await page.locator('#setting-grupo-aparencia').click();
+    await page.locator('#setting-temas.nav-focused').waitFor();
+    await tecla('Enter');
+    await page.getByText('Azul · TV').waitFor();
+    await tecla('ArrowDown');
+    await tecla('Enter');
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('saimo_tema'))?.id === 'azul');
+    await tecla('Enter');
+    await tecla('Escape');
+    await page.locator('#setting-temas.nav-focused').waitFor();
+    await tecla('Enter');
+    await tecla('Enter');
+    assert.equal(await page.evaluate(() => localStorage.getItem('saimo_tema')), null);
+    await tecla('Escape');
+    await page.locator('#setting-grupo-perfis').click();
+    await page.locator('#setting-perfis').click();
+    await page.locator('.tv-perfil.editando.nav-focused').waitFor();
+    await tecla('Enter');
+    await tecla('Enter');
+    await page.locator('#perfil-nome:focus').waitFor();
+    await tecla('Backspace');
+    assert.equal(await page.inputValue('#perfil-nome'), '');
+    await page.keyboard.insertText('Vitória');
+    await tecla('Enter');
+    const salvar = page.locator('[data-acao="salvar"].nav-focused');
+    for (let i = 0; i < 18 && !(await page.locator(".tv-perfis-acoes .nav-focused").count()); i++) await tecla("ArrowDown");
+    if (!(await salvar.count())) await tecla("ArrowLeft");
+    await salvar.waitFor();
+    await tecla('Enter');
+    await page.reload();
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('saimo-perfis'))[0].nome),'Vitória');
+  }
   await ajustes();
   const valor = id => page.locator('#setting-' + id + ' .tv-settings-item-value').innerText();
   assert.equal(await valor('audio-inteligente'),'Desativado');

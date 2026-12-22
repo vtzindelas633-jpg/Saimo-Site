@@ -46,7 +46,7 @@ import { AddonsScreen } from './screens/AddonsScreen';
 import { DoacaoScreen } from './screens/DoacaoScreen';
 import { NovelinhaScreen } from './screens/NovelinhaScreen';
 import { iniciarTema } from '../../src/plataforma/tema';
-import { iniciarTemaSaimo, sincronizarTemaSamsung } from '../../src/temas/tela';
+import { controlarGaleriaSamsung, iniciarTemaSaimo, sincronizarTemaSamsung } from '../../src/temas/tela';
 import { iniciarConnectTv } from './core/ConnectTv';
 import { PerfisScreen } from './screens/PerfisScreen';
 import { iniciarConta } from '../../src/conta/conta';
@@ -82,6 +82,7 @@ class SaimoTVApp {
     window.addEventListener('resize', () => ajustarEscalaTv(window));
     setTimeout(() => ajustarEscalaTv(window), 800);
     setTimeout(() => ajustarEscalaTv(window), 3000);
+    if (Platform.isTizen) window.addEventListener('keydown', controlarGaleriaSamsung, true);
     SpatialNav.init();
     iniciarPonteiro();
     iniciarBrilho();
@@ -255,6 +256,16 @@ class SaimoTVApp {
   }
 
   private handleGlobalKeyDown(e: KeyboardEvent) {
+    if (Platform.isTizen && document.activeElement instanceof HTMLInputElement) {
+      // Backspace edita o texto. Voltar fecha primeiro o teclado.
+      if (e.keyCode === 8) return;
+      if (Platform.isBackKey(e.keyCode)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        document.activeElement.blur();
+        return;
+      }
+    }
     if (Platform.isBackKey(e.keyCode)) {
       e.preventDefault();
       e.stopPropagation();

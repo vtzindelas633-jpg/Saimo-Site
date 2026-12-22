@@ -246,12 +246,21 @@ export class SettingsScreen {
       `;
 
       item.addEventListener('click', () => {
-        const manterFoco = Platform.isTizen && this.grupo === 'reproducao' && SpatialNav.getCurrent() === item;
+        const manterFoco = Platform.isTizen && SpatialNav.getCurrent() === item;
         const topo = manterFoco ? this.listContainer.scrollTop : 0;
+        if (Platform.isTizen && id === 'temas') {
+          SpatialNav.focus(item, false);
+          window.addEventListener('galeria-samsung-fechada', () => {
+            const valor = item.querySelector('.tv-settings-item-value');
+            if (valor) valor.textContent = temaEmUso() ? 'Tema em uso' : 'Mudar o visual do Saimo';
+          }, { once: true });
+          onClick();
+          return;
+        }
         onClick();
         if (Platform.isTizen && !this.listContainer.contains(item)) return;
         this.renderSettings();
-        if (manterFoco && !this.caixa && this.grupo === 'reproducao' && SpatialNav.getCurrent() === item) {
+        if (manterFoco && !this.caixa && SpatialNav.getCurrent() === item) {
           this.listContainer.scrollTop = topo;
           SpatialNav.focus(document.getElementById(item.id), false);
         }

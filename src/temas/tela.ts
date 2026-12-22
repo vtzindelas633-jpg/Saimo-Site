@@ -289,7 +289,7 @@ function aparencia(saida: string[]): void {
   vidro('controlesPlayer', '.tv-osd-progress-line,.controls-bottom,.video-glass-controlbar');
 
   const foco = t.foco || {};
-  const SELETOR = '.nav-focusable.focused,.nav-focusable:focus,[data-nav].focused,button:focus-visible';
+  const SELETOR = app === 'samsung' ? '.nav-focusable.nav-focused,[data-nav].nav-focused' : '.nav-focusable.focused,.nav-focusable:focus,[data-nav].focused,button:focus-visible';
   const partes: string[] = [];
   if (foco.escala) partes.push(`transform:scale(${foco.escala})!important`);
   if (foco.borda) partes.push(`outline:${foco.borda.largura}px solid ${cor(foco.borda.cor, '#fff')}!important`);
@@ -704,7 +704,12 @@ export function iniciarTemaSaimo(qual: AppDoTema): void {
 // ------------------------------------------------------------------ escolha
 
 /** Janela de temas, com mouse, toque e controle remoto. [abrirArquivo] só no site. */
+// O controle da Samsung precisa chegar à galeria antes da navegação da TV.
+let teclaSamsung: ((e: KeyboardEvent) => void) | undefined;
+export function controlarGaleriaSamsung(e: KeyboardEvent) { teclaSamsung?.(e); }
+
 export async function abrirTemas(abrirArquivo?: (f: File) => Promise<void>): Promise<void> {
+  if (teclaSamsung) return;
   const caixa = document.createElement('div');
   caixa.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:2147483600;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;padding:16px';
   const painel = document.createElement('div');
@@ -720,7 +725,14 @@ export async function abrirTemas(abrirArquivo?: (f: File) => Promise<void>): Pro
     botoes.forEach((b, n) => { b.style.outline = n === foco ? '3px solid #fff' : 'none'; });
     botoes[foco].scrollIntoView({ block: 'nearest' });
   };
-  const fechar = () => { window.removeEventListener('keydown', tecla, true); caixa.remove(); };
+  const samsung = app === 'samsung';
+  let ocupado = false;
+  const fechar = () => {
+    if (samsung) teclaSamsung = undefined;
+    else window.removeEventListener('keydown', tecla, true);
+    caixa.remove();
+    if (samsung) window.dispatchEvent(new Event('galeria-samsung-fechada'));
+  };
   function tecla(e: KeyboardEvent) {
     e.stopImmediatePropagation(); e.preventDefault();
     if (e.keyCode === 38 || e.keyCode === 37) focar(foco - 1);
@@ -738,13 +750,19 @@ export async function abrirTemas(abrirArquivo?: (f: File) => Promise<void>): Pro
   };
   const escolher = (id: string) => {
     aviso.textContent = 'Aplicando…';
-    usarTema(id).then(fechar).catch((e) => { aviso.textContent = e.message; });
+    if (samsung && ocupado) return;
+    ocupado = true;
+    usarTema(id, () => !samsung || caixa.isConnected).then(() => {
+      if (caixa.isConnected) fechar();
+    }).catch((e) => { ocupado = false; aviso.textContent = e.message; });
   };
   botao('Padrão do Saimo' + (atual ? '' : ' (em uso)'), () => escolher(''));
-  window.addEventListener('keydown', tecla, true);
+  if (samsung) teclaSamsung = tecla;
+  else window.addEventListener('keydown', tecla, true);
   focar(0);
   try {
     const temas = await galeria();
+    if (!caixa.isConnected) return;
     for (const t of temas) botao(`${t.nome} · ${t.autor}${atual?.id === t.id ? ' (em uso)' : ''}`, () => escolher(t.id));
     aviso.textContent = temas.length ? '' : 'Ainda não há temas publicados.';
   } catch (e) { aviso.textContent = (e as Error).message; }

@@ -206,6 +206,14 @@ export class PerfisScreen {
     const campo = this.element.querySelector<HTMLInputElement>('#perfil-nome')!;
     // OK num campo abre o teclado da TV nele (nome e códigos do Kids).
     this.element.querySelectorAll<HTMLInputElement>('input').forEach((c) => {
+      if (Platform.isTizen) {
+        c.addEventListener('click', () => {
+          SpatialNav.focus(c, false);
+          c.focus();
+          if (c === campo) c.select();
+        });
+        return;
+      }
       c.addEventListener('click', () => window.setTimeout(() => {
         c.focus();
         try { const n = c.value.length; c.setSelectionRange(n, n); } catch { /* sem seleção */ }
@@ -278,7 +286,8 @@ export class PerfisScreen {
         }
       });
     });
-    window.setTimeout(() => SpatialNav.focus(p ? this.element.querySelector<HTMLElement>(`.tv-perfil-opcao.on`) : campo), 30);
+    if (Platform.isTizen) SpatialNav.focus(campo);
+    else window.setTimeout(() => SpatialNav.focus(p ? this.element.querySelector<HTMLElement>(`.tv-perfil-opcao.on`) : campo), 30);
   }
 }
 
