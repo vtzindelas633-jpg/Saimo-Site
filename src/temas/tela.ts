@@ -72,7 +72,7 @@ async function json(url: string) {
   return r.json();
 }
 
-export async function galeria(): Promise<{ id: string; nome: string; autor: string; versao?: string; sha256?: string; marca?: string }[]> {
+export async function galeria(): Promise<{ id: string; nome: string; autor: string; descricao?: string; versao?: string; sha256?: string; marca?: string }[]> {
   return (await json(`${base()}/v1/temas`)).temas;
 }
 
@@ -142,6 +142,7 @@ function tirar(esquecer = true): void {
   limparDisposicao();
   if (esquecer) remedir();
   cancelAnimationFrame(quadro);
+  quadro = 0;
   desenharSamsung = null;
   desligarToques();
   for (const e of [estilo, tela, fundoEl]) e?.parentNode?.removeChild(e);
@@ -324,12 +325,27 @@ function aparencia(saida: string[]): void {
       };
     }
     const cores = t.cores || {};
-    const destaque = cor(cores.primaria, '#4FE3D0');
+    const destaque = cor(cores.primaria, cor(cores.foco, '#4FE3D0'));
     const texto = cor(cores.texto, '#fff');
     const contraste = cor(cores.primariaTexto, '#000');
+    const claro = t.base === 'claro';
+    const painel = claro ? 'rgba(255,255,255,.83)' : 'rgba(8,12,20,.78)';
     const raio = Number(forma.cantos);
     if (Number.isFinite(raio)) saida.push(`.tv-card .tv-card-poster-wrap,.tv-card .tv-card-wide-inner{border-radius:${raio}px!important}`);
     saida.push(
+      `#app .tv-settings-screen{background:linear-gradient(90deg,transparent,${painel} 17%,${painel} 83%,transparent)!important}
+       #app .tv-settings-section-title{color:${destaque}!important}
+       #app .tv-settings-item:not(.nav-focused) .tv-settings-item-title{color:${texto}!important}
+       #app .tv-settings-item:not(.nav-focused) .tv-settings-item-value{color:${cor(cores.textoSecundario,texto)}!important}
+       html:not([data-foco-forte]) #app .tv-settings-item.nav-focused,html:not([data-foco-forte]) #app .tv-btn.nav-focused{background:${destaque}!important;color:${contraste}!important;outline-offset:-3px}
+       html:not([data-foco-forte]) #app .tv-settings-item.nav-focused *{color:${contraste}!important}
+       #app .tv-menu-global .tv-menu-tab img[data-tema]{width:36px;height:36px;margin:0!important;object-fit:contain;flex:none}
+       html[data-menu-eixo=vertical] #app .tv-menu-global .tv-menu-tab{margin-left:0!important}
+       html[data-menu-eixo=vertical] #app .tv-menu-global .tv-menu-tab.active{box-shadow:inset 5px 0 ${destaque}!important}
+       html:not([data-menu]) #app .tv-menu-global .tv-menu-tab{padding:0 10px!important}
+       html:not([data-menu]) #app .tv-menu-global .tv-menu-tab:not(.active):not(.nav-focused):not(.tv-menu-perfil):not(.destaque)>span{display:none}
+       #app .tv-menu-global .tv-menu-tab.destaque:not(.nav-focused){background:${cor(cores.selecao,painel)}!important;color:${texto}!important}
+       #app .tv-home-screen .tv-card-subtitle{color:${cor(cores.textoSecundario,texto)}!important}`,
       '#app .tv-menu-global .tv-menu-perfil>span.tv-perfil-avatar{display:flex!important}',
       `#app .tv-menu-tab:not(.destaque),#app .tv-menu-clock,.tv-home-screen .tv-rail-title,.tv-home-screen .tv-card-title,.tv-home-screen .tv-hero-title,.tv-home-screen .tv-hero-synopsis{color:${texto}}`,
       `#app .tv-menu-tab.active:not(.nav-focused){color:${destaque}!important;background:${cor(cores.selecao, 'transparent')}!important}`,
@@ -393,17 +409,28 @@ function trocarTextos(raiz: Node): void {
   const icones = atual.tema.icones?.mapa || {};
   const onde = raiz.nodeType === 1 ? (raiz as Element) : raiz.parentElement;
   if (!onde) return;
+  if (app === 'samsung' && onde !== document.body && !onde.closest('#tv-menu-global')) return;
+  const atalhos: Record<string, string> = { buscar: 'busca', ao_vivo: 'aoVivo', on_demand: 'filmes' };
   const abas = Array.from(document.querySelectorAll(MENU));
   for (const chave in ICONES_MENU) {
-    const url = atual.urls[icones[chave]?.arquivo];
+    const arquivo = icones[chave];
+    const url = atual.urls[app === 'samsung' && typeof arquivo === 'string' ? arquivo : arquivo?.arquivo];
     if (!url) continue;
     for (const aba of abas) {
-      if (nomeDaAba(aba) !== ICONES_MENU[chave] || aba.querySelector('img[data-tema]')) continue;
+      const id = aba.getAttribute('data-tab-id');
+      const corresponde = app === 'samsung' && id ? chave === 'menu.' + (atalhos[id] || id) : nomeDaAba(aba) === ICONES_MENU[chave];
+      if (!corresponde || aba.querySelector('img[data-tema]')) continue;
       const img = document.createElement('img');
       img.setAttribute('data-tema', '1');
       img.src = url;
       img.style.cssText = 'width:1.3em;height:1.3em;vertical-align:middle;margin-right:.3em';
       const svg = aba.querySelector('svg');
+      if (app === 'samsung') {
+        img.onerror = () => {
+          img.style.display = 'none';
+          if (svg) (svg as unknown as HTMLElement).style.display = '';
+        };
+      }
       if (svg) (svg as unknown as HTMLElement).style.display = 'none';
       aba.insertBefore(img, aba.firstChild);
     }
@@ -547,8 +574,10 @@ function montarEfeitos(): void {
   const passante = (t.efeitosFundo || []).find((e: any) => e.efeito === 'passante');
   const acumulo = t.acumulo;
   const toques: any[] = t.efeitosBotao || [];
+  if (app === 'samsung' && !fundos.length && !passante && !acumulo && !toques.length && !t.sons?.clique && !t.sons?.foco) return;
   tela = document.createElement('canvas');
   tela.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:2147483000';
+  if (app === 'samsung') tela.style.zIndex = '2'; // abaixo do menu e das telas
   document.body.appendChild(tela);
   const c = tela.getContext('2d')!;
   let l = window.innerWidth, a = window.innerHeight;
@@ -577,10 +606,17 @@ function montarEfeitos(): void {
     if (ev.keyCode === 13) { const alvo = document.querySelector('.nav-focusable.focused,[data-nav].focused') || document.activeElement; if (alvo) { disparar(alvo, 'clique'); tocar('clique'); } }
     else if (ev.keyCode >= 37 && ev.keyCode <= 40) moveu();
   };
+  const focoTv = (ev: Event) => {
+    if (!quadro || !(ev.target instanceof Element)) return;
+    disparar(ev.target, 'foco');
+    tocar('foco');
+  };
+  if (app === 'samsung') document.addEventListener('nav-focus', focoTv, true);
   document.addEventListener('click', clique, true);
   document.addEventListener('keydown', tecla, true);
   document.addEventListener('focusin', moveu, true);
   desligarToques = () => {
+    document.removeEventListener('nav-focus', focoTv, true);
     document.removeEventListener('click', clique, true);
     document.removeEventListener('keydown', tecla, true);
     document.removeEventListener('focusin', moveu, true);
@@ -754,14 +790,33 @@ export async function abrirTemas(abrirArquivo?: (f: File) => Promise<void>): Pro
   caixa.appendChild(painel);
   document.body.appendChild(caixa);
   const aviso = painel.querySelector('[data-aviso]') as HTMLElement;
+  const samsung = app === 'samsung';
+  const previa = document.createElement('aside');
+  if (samsung) {
+    caixa.style.background = 'rgba(5,9,16,.96)';
+    painel.style.cssText += ';width:720px;height:890px;font-size:26px;padding:32px;background:#101722';
+    previa.style.cssText = 'width:850px;margin-left:64px;color:white;font-size:30px;line-height:1.45';
+    previa.innerHTML = '<img alt="" style="width:850px;height:478px;object-fit:contain;border-radius:20px;background:#101722"><h2 style="margin:28px 0 10px"></h2><p style="color:#cfdae9"></p><p style="margin-top:38px;font-size:24px;color:#84dcd2">↑ ↓ Escolher　 OK Aplicar　 Voltar Sair</p>';
+    caixa.appendChild(previa);
+  }
   const botoes: HTMLElement[] = [];
   let foco = 0;
   const focar = (i: number) => {
     foco = (i + botoes.length) % botoes.length;
     botoes.forEach((b, n) => { b.style.outline = n === foco ? '3px solid #fff' : 'none'; });
-    botoes[foco].scrollIntoView({ block: 'nearest' });
+    const item = botoes[foco];
+    item.scrollIntoView({ block: 'nearest' });
+    if (samsung) {
+      botoes.forEach((b, n) => { b.style.background = n === foco ? '#194f54' : '#202b3b'; });
+      const foto = previa.querySelector('img')!;
+      const url = item.querySelector('img')?.dataset.capa;
+      foto.style.display = url ? 'block' : 'none';
+      foto.onerror = () => { foto.style.display = 'none'; };
+      if (url) foto.src = url;
+      previa.querySelector('h2')!.textContent = item.dataset.nome || item.textContent;
+      previa.querySelector('p')!.textContent = item.dataset.descricao || (foco ? 'Voltar aos ajustes.' : 'Restaurar o visual original do Saimo.');
+    }
   };
-  const samsung = app === 'samsung';
   // Só decodificar as capas próximas da área visível na TV.
   const capas = samsung && typeof IntersectionObserver !== 'undefined'
     ? new IntersectionObserver((itens) => {
@@ -813,6 +868,8 @@ export async function abrirTemas(abrirArquivo?: (f: File) => Promise<void>): Pro
       botao(`${t.nome} · ${t.autor}${atual?.id === t.id ? ' (em uso)' : ''}`, () => escolher(t.id));
       if (samsung) {
         const b = botoes[botoes.length - 1];
+        b.dataset.nome = t.nome;
+        b.dataset.descricao = t.descricao || 'Por ' + t.autor;
         b.style.display = 'flex';
         b.style.alignItems = 'center';
         const capa = document.createElement('img');

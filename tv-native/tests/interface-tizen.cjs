@@ -63,6 +63,7 @@ async function verificar(browser, samsung) {
     await tecla('Enter');
     await page.getByText('Azul · TV').waitFor();
     await tecla('ArrowDown');
+    assert.equal(await page.locator('aside h2').innerText(),'Azul');
     await tecla('Enter');
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('saimo_tema'))?.id === 'azul');
     assert.equal(await page.locator('html').getAttribute('data-menu'),'esquerda');
