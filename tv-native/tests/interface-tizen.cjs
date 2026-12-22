@@ -16,7 +16,10 @@ async function verificar(browser, samsung) {
       return route.fulfill({path: path.join(raiz, url.pathname)});
     }
     if (url.pathname === '/v1/temas') return route.fulfill({json:{temas:[{id:'azul',nome:'Azul',autor:'TV'}]}});
-    if (url.pathname === '/v1/temas/azul/aparelho') return route.fulfill({json:{tema:{},arquivos:[],sha:'123'}});
+    if (url.pathname === '/v1/temas/azul/aparelho') return route.fulfill({json:{
+      tema:{layout:{menu:{posicao:'lateral',recolhido:true,disposicao:null}},
+        cores:{primaria:'#E50914FF'},fundo:{cor:{gradiente:['#000000FF','#111111FF']}}},
+      arquivos:[],sha:'123'}});
     pedidos.push(url.pathname);
     if (url.pathname === '/catalogo.txt') {
       return route.fulfill({contentType:'text/plain', body: 'Canal: Teste\nFonte: https://teste.invalid/live.m3u8\n'});
@@ -62,6 +65,10 @@ async function verificar(browser, samsung) {
     await tecla('ArrowDown');
     await tecla('Enter');
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('saimo_tema'))?.id === 'azul');
+    assert.equal(await page.locator('html').getAttribute('data-menu'),'esquerda');
+    assert.equal(await page.locator('#tv-menu-tabs').evaluate(e => getComputedStyle(e).flexDirection),'column');
+    assert.ok(await page.locator('#menu-tab-perfil .tv-perfil-avatar').isVisible());
+    assert.ok(await page.locator('[data-tema-fundo]').evaluate(e => e.parentElement.style.backgroundImage.includes('gradient')));
     await tecla('Enter');
     await tecla('Escape');
     await page.locator('#setting-temas.nav-focused').waitFor();
@@ -69,6 +76,7 @@ async function verificar(browser, samsung) {
     await tecla('Enter');
     assert.equal(await page.evaluate(() => localStorage.getItem('saimo_tema')), null);
     await tecla('Escape');
+    assert.equal(await page.locator('html').getAttribute('data-menu'),null);
     await page.locator('#setting-grupo-perfis').click();
     await page.locator('#setting-perfis').click();
     await page.locator('.tv-perfil.editando.nav-focused').waitFor();

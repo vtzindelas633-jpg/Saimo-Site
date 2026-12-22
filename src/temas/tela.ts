@@ -231,6 +231,14 @@ function montarFundo(): void {
   const camada = document.createElement(f.video && atual!.urls[f.video] ? 'video' : 'div') as HTMLElement;
   camada.setAttribute('data-tema-fundo', '1');
   camada.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover;background-position:center bottom;background-size:cover';
+  if (app === 'samsung') {
+    // O fundo estático também cobre falhas do vídeo e o modo sem animações.
+    if (url && camada.tagName === 'VIDEO') fundoEl.style.backgroundImage = `url("${url}")`;
+    else if (Array.isArray(f.cor?.gradiente) && f.cor.gradiente.every((c: string) => /^#[0-9a-f]{6,8}$/i.test(c))) {
+      const cores = f.cor.gradiente.join(',');
+      fundoEl.style.backgroundImage = f.cor.tipo === 'radial' ? `radial-gradient(${cores})` : `linear-gradient(${90 + Number(f.cor.angulo || 0)}deg,${cores})`;
+    }
+  }
   if (camada.tagName === 'VIDEO') {
     const v = camada as HTMLVideoElement;
     v.muted = true; v.loop = true; v.autoplay = true; v.setAttribute('playsinline', ''); v.src = atual!.urls[f.video];
@@ -304,7 +312,35 @@ function aparencia(saida: string[]): void {
   if (menu.estilo === 'icones') saida.push('.tv-menu-tab span,.navegacao-mobile-item span{display:none!important}');
 
   // Lugar do menu e medidas das grades.
-  saida.push(...cssDoMenu(menu.disposicao, app !== 'site'), ...cssDasGrades(secoes, app !== 'site'));
+  // Temas antigos declaram só posicao e recolhido. Reutilizar o cálculo
+  // nativo do quadro para manter o vídeo e a navegação alinhados.
+  let disposicao = menu.disposicao;
+  if (app === 'samsung') {
+    if (!disposicao && menu.posicao === 'lateral') {
+      disposicao = {
+        lugar: 'esquerda', beirada: 'esquerda', eixo: 'vertical', flutuante: false,
+        alinhamento: 'centro', margem: 0, espacamento: 4, cantos: 0, escala: 1,
+        estilo: menu.recolhido ? 'icones' : menu.estilo, borda: { largura: 0 }, fundo: null,
+      };
+    }
+    const cores = t.cores || {};
+    const destaque = cor(cores.primaria, '#4FE3D0');
+    const texto = cor(cores.texto, '#fff');
+    const contraste = cor(cores.primariaTexto, '#000');
+    const raio = Number(forma.cantos);
+    if (Number.isFinite(raio)) saida.push(`.tv-card .tv-card-poster-wrap,.tv-card .tv-card-wide-inner{border-radius:${raio}px!important}`);
+    saida.push(
+      '#app .tv-menu-global .tv-menu-perfil>span.tv-perfil-avatar{display:flex!important}',
+      `#app .tv-menu-tab:not(.destaque),#app .tv-menu-clock,.tv-home-screen .tv-rail-title,.tv-home-screen .tv-card-title,.tv-home-screen .tv-hero-title,.tv-home-screen .tv-hero-synopsis{color:${texto}}`,
+      `#app .tv-menu-tab.active:not(.nav-focused){color:${destaque}!important;background:${cor(cores.selecao, 'transparent')}!important}`,
+      `html:not([data-foco-forte]) #app .tv-menu-tab.nav-focused{background:${destaque}!important;color:${contraste}!important}`,
+      `html:not([data-foco-forte]) #app .tv-card.nav-focused{border-color:${cor(foco.borda?.cor, destaque)}!important;outline:none!important;box-shadow:0 0 14px ${cor(foco.borda?.cor, destaque)}!important}`,
+      `#app .tv-home-screen .tv-hero-meta{color:${destaque}!important}`,
+      `.tv-home-screen .tv-rail-title{border-left:6px solid ${destaque};padding-left:16px}`
+    );
+    if (t.tipografia?.estilos?.tituloGrande?.maiusculas) saida.push('.tv-hero-title{text-transform:uppercase}');
+  }
+  saida.push(...cssDoMenu(disposicao, app !== 'site'), ...cssDasGrades(secoes, app !== 'site'));
 
   const an = t.animacoes || {};
   const vel = an.velocidade === 0 ? 0 : 1 / (an.velocidade || 1);
@@ -726,8 +762,18 @@ export async function abrirTemas(abrirArquivo?: (f: File) => Promise<void>): Pro
     botoes[foco].scrollIntoView({ block: 'nearest' });
   };
   const samsung = app === 'samsung';
+  // Só decodificar as capas próximas da área visível na TV.
+  const capas = samsung && typeof IntersectionObserver !== 'undefined'
+    ? new IntersectionObserver((itens) => {
+        for (const item of itens) {
+          const img = item.target as HTMLImageElement;
+          if (item.isIntersecting) img.src = img.dataset.capa!;
+          else img.removeAttribute('src');
+        }
+      }, { root: painel, rootMargin: '120px' }) : null;
   let ocupado = false;
   const fechar = () => {
+    capas?.disconnect();
     if (samsung) teclaSamsung = undefined;
     else window.removeEventListener('keydown', tecla, true);
     caixa.remove();
@@ -763,7 +809,22 @@ export async function abrirTemas(abrirArquivo?: (f: File) => Promise<void>): Pro
   try {
     const temas = await galeria();
     if (!caixa.isConnected) return;
-    for (const t of temas) botao(`${t.nome} · ${t.autor}${atual?.id === t.id ? ' (em uso)' : ''}`, () => escolher(t.id));
+    for (const t of temas) {
+      botao(`${t.nome} · ${t.autor}${atual?.id === t.id ? ' (em uso)' : ''}`, () => escolher(t.id));
+      if (samsung) {
+        const b = botoes[botoes.length - 1];
+        b.style.display = 'flex';
+        b.style.alignItems = 'center';
+        const capa = document.createElement('img');
+        capa.style.cssText = 'width:160px;height:90px;object-fit:cover;border-radius:8px;margin-right:16px;flex:none';
+        capa.alt = '';
+        capa.onerror = () => capa.remove();
+        capa.dataset.capa = `${base()}/v1/temas/${encodeURIComponent(t.id)}/capa`;
+        b.insertBefore(capa, b.firstChild);
+        if (capas) capas.observe(capa);
+        else capa.src = capa.dataset.capa;
+      }
+    }
     aviso.textContent = temas.length ? '' : 'Ainda não há temas publicados.';
   } catch (e) { aviso.textContent = (e as Error).message; }
   if (abrirArquivo) {
