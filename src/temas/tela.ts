@@ -301,9 +301,9 @@ function aparencia(saida: string[]): void {
   const SELETOR = app === 'samsung' ? '.nav-focusable.nav-focused,[data-nav].nav-focused' : '.nav-focusable.focused,.nav-focusable:focus,[data-nav].focused,button:focus-visible';
   const partes: string[] = [];
   if (foco.escala) partes.push(`transform:scale(${foco.escala})!important`);
-  if (foco.borda) partes.push(`outline:${foco.borda.largura}px solid ${cor(foco.borda.cor, '#fff')}!important`);
+  if (app !== 'samsung' && foco.borda) partes.push(`outline:${foco.borda.largura}px solid ${cor(foco.borda.cor, '#fff')}!important`);
   const b = foco.brilho;
-  if (b && b.intensidade > 0) partes.push(`box-shadow:0 0 ${Math.round(8 + 24 * b.intensidade)}px ${cor(b.cor, cor(foco.borda?.cor, '#fff'))}!important`);
+  if (app !== 'samsung' && b && b.intensidade > 0) partes.push(`box-shadow:0 0 ${Math.round(8 + 24 * b.intensidade)}px ${cor(b.cor, cor(foco.borda?.cor, '#fff'))}!important`);
   if (foco.fundo && foco.fundo[0] === '#') partes.push(`background-color:${foco.fundo}!important`);
   if (foco.animacao === 'pulsar' || foco.animacao === 'respirar') partes.push(`animation:tema-pulso ${foco.animacao === 'pulsar' ? 1 : 2.4}s ease-in-out infinite`);
   if (partes.length) saida.push(`${SELETOR}{${partes.join(';')}}`, '@keyframes tema-pulso{50%{filter:brightness(1.35)}}');
@@ -333,7 +333,8 @@ function aparencia(saida: string[]): void {
     const raio = Number(forma.cantos);
     if (Number.isFinite(raio)) saida.push(`.tv-card .tv-card-poster-wrap,.tv-card .tv-card-wide-inner{border-radius:${raio}px!important}`);
     saida.push(
-      `#app .tv-settings-screen{background:linear-gradient(90deg,transparent,${painel} 17%,${painel} 83%,transparent)!important}
+      `html.tizen{--saimo-foco-tv:${cor(cores.foco,destaque)}}
+       #app .tv-settings-screen{background:linear-gradient(90deg,transparent,${painel} 17%,${painel} 83%,transparent)!important}
        #app .tv-settings-section-title{color:${destaque}!important}
        #app .tv-settings-item:not(.nav-focused) .tv-settings-item-title{color:${texto}!important}
        #app .tv-settings-item:not(.nav-focused) .tv-settings-item-value{color:${cor(cores.textoSecundario,texto)}!important}
@@ -349,8 +350,6 @@ function aparencia(saida: string[]): void {
       '#app .tv-menu-global .tv-menu-perfil>span.tv-perfil-avatar{display:flex!important}',
       `#app .tv-menu-tab:not(.destaque),#app .tv-menu-clock,.tv-home-screen .tv-rail-title,.tv-home-screen .tv-card-title,.tv-home-screen .tv-hero-title,.tv-home-screen .tv-hero-synopsis{color:${texto}}`,
       `#app .tv-menu-tab.active:not(.nav-focused){color:${destaque}!important;background:${cor(cores.selecao, 'transparent')}!important}`,
-      `html:not([data-foco-forte]) #app .tv-menu-tab.nav-focused{background:${destaque}!important;color:${contraste}!important}`,
-      `html:not([data-foco-forte]) #app .tv-card.nav-focused{border-color:${cor(foco.borda?.cor, destaque)}!important;outline:none!important;box-shadow:0 0 14px ${cor(foco.borda?.cor, destaque)}!important}`,
       `#app .tv-home-screen .tv-hero-meta{color:${destaque}!important}`,
       `.tv-home-screen .tv-rail-title{border-left:6px solid ${destaque};padding-left:16px}`
     );
@@ -803,7 +802,7 @@ export async function abrirTemas(abrirArquivo?: (f: File) => Promise<void>): Pro
   let foco = 0;
   const focar = (i: number) => {
     foco = (i + botoes.length) % botoes.length;
-    botoes.forEach((b, n) => { b.style.outline = n === foco ? '3px solid #fff' : 'none'; });
+    botoes.forEach((b, n) => { b.style.outline = !samsung && n === foco ? '3px solid #fff' : 'none'; });
     const item = botoes[foco];
     item.scrollIntoView({ block: 'nearest' });
     if (samsung) {

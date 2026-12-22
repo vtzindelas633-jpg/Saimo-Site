@@ -529,3 +529,44 @@ html.tizen.tizen-mse-ativo, html.tizen.tizen-mse-ativo body, html.tizen.tizen-ms
 .tv-conexao .tv-conexao-linhas { max-height: 700px; margin: 24px 0; gap: 0; }
 .tv-conexao-linha { flex-shrink: 0; white-space: pre-line; font-size: 24px; line-height: 1.4; padding: 10px 18px; margin-bottom: 6px; border-radius: 12px; border: 3px solid transparent; }
 .tv-conexao-linha.nav-focused { border-color: #fff; background: rgba(255,255,255,.12); }
+
+/* Samsung: indicar o foco sem emoldurar os itens nem alterar suas medidas. */
+html.tizen:not([data-foco-forte]) #app .nav-focused,
+html.tizen:not([data-foco-forte]) #app .tv-canal.foco {
+  outline: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+html.tizen:not([data-foco-forte]) #app .tv-menu-global .tv-menu-tab.nav-focused,
+html.tizen:not([data-foco-forte]) #app .tv-card.nav-focused,
+html.tizen:not([data-foco-forte]) #app .tv-canal.foco {
+  position: relative;
+  background: transparent !important;
+  transform: none !important;
+}
+html.tizen:not([data-foco-forte]) #app .tv-menu-global .tv-menu-tab.nav-focused,
+html.tizen:not([data-foco-forte]) #app .tv-card.nav-focused > .tv-card-title,
+html.tizen:not([data-foco-forte]) #app .tv-canal.foco b {
+  color: var(--saimo-foco-tv, #4fe3d0) !important;
+}
+html.tizen:not([data-foco-forte]) #app .tv-menu-tab.nav-focused::after,
+html.tizen:not([data-foco-forte]) #app .tv-card.nav-focused::after,
+html.tizen:not([data-foco-forte]) #app .tv-canal.foco::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  margin-left: -20px;
+  width: 40px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--saimo-foco-tv, #4fe3d0);
+  pointer-events: none;
+}
+html.tizen:not([data-foco-forte]) #app .tv-canal.foco::after {
+  left: 0;
+  margin: 0;
+  bottom: 25%;
+  width: 6px;
+  height: 50%;
+}
